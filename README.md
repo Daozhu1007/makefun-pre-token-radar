@@ -25,6 +25,7 @@ Then open `out/dashboard/index.html` in a browser. Node 22.18 or later; no depen
 | `main.ts` | The build step: reads the snapshot, checks the gate's own rows, writes `board.json`, `data.js`, the page and `dossier.json`. |
 | `lib/model.ts` | The model: the size curve, the per-category adjustments, the growth and silence terms, the launch-odds fit, and the farm plans. |
 | `dashboard/` | The page: `index.html`, `app.css`, `app.js` — one table, a detail view, filters, and the method cards. |
+| `dashboard/MODEL.md` | The method statement the judge reads: every claim, its evidence, and what is stated rather than fitted. |
 | `screenshots/` | Three captures of the page: the board, a protocol's detail view, and a filtered view. |
 | `vendor/makefun-board.ts` | The bounty's dashboard-dossier library, copied byte for byte from the kit; it writes `dossier.json`. |
 
