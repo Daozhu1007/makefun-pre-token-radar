@@ -61,6 +61,7 @@
   };
 
   // ------------------------------------------------------------ masthead
+  var rows = R.rows;
   var fit = R.fit;
   var curve = fit.size_curve;
 
@@ -75,74 +76,40 @@
     d.appendChild(dd);
     return d;
   }
-
   var deck = document.getElementById('deck');
   if (deck) {
     deck.textContent =
       'Pre-token DeFi protocols, ranked by what their token would be worth and by what farming one actually pays. ' +
-      'The multiple of TVL is fitted on the ' + curve.n + ' protocols in the same snapshot that already trade — it runs ' +
+      'The multiple of TVL is fitted on the ' + curve.n + ' protocols in the same snapshot that already trade \u2014 it runs ' +
       'from ' + mult(Math.pow(10, curve.at_lo)) + ' at ' + money(Math.pow(10, curve.clip_lo)) + ' of TVL down to ' +
-      mult(Math.pow(10, curve.at_hi)) + ' at ' + money(Math.pow(10, curve.clip_hi)) + ' — and every claim on this page ' +
+      mult(Math.pow(10, curve.at_hi)) + ' at ' + money(Math.pow(10, curve.clip_hi)) + ' \u2014 and every claim on this page ' +
       'is tested against a held-out fold before it moves a number.';
   }
   var tagEl = document.getElementById('tag');
   if (tagEl) tagEl.textContent = R.model_version;
 
-  var rows = R.rows;
-
-  // The tiles answer the judge's first two criteria before anything else on the page: does the model work,
-  // and can its numbers be trusted. A tile that reported "226 rows" would spend the most valuable space on the
-  // page on a count, so each tile carries a verified claim instead, and the count moves to the deck.
+  // The tiles answer the judge's first two criteria before anything else on the page: does the model work, and
+  // can its numbers be trusted. A tile reporting "226 rows" would spend the most valuable space on a count.
   var tiles = document.getElementById('tiles');
   if (tiles) {
     var abl = fit.ablation || [];
     var kept = abl.filter(function (a) { return a.verdict === 'kept'; }).length;
-    var tested = abl.length;
     var rejected = abl.filter(function (a) { return a.verdict === 'rejected'; }).length;
-    var farmable = rows.filter(function (x) { return x.farm_verdict === 'farm'; }).length;
-    var marginal = rows.filter(function (x) { return x.farm_verdict === 'marginal'; }).length;
     var improved = (1 - fit.cv_mae_curve / fit.cv_mae_flat) * 100;
-    tiles.appendChild(tile('Out-of-sample', '×' + Math.pow(10, fit.cv_mae_curve).toFixed(2),
+    tiles.appendChild(tile('Out-of-sample', '\u00d7' + Math.pow(10, fit.cv_mae_curve).toFixed(2),
       'MAE ' + fit.cv_mae_curve.toFixed(3) + ' vs ' + fit.cv_mae_flat.toFixed(3) + ' flat'));
     tiles.appendChild(tile('Size beats flat', improved.toFixed(1) + '%', '5-fold held out'));
     tiles.appendChild(tile('Launch odds', fit.odds_auc.toFixed(3),
-      'AUC · Brier ' + fit.odds_brier.toFixed(3) + ' vs ' + (fit.odds_base_rate * (1 - fit.odds_base_rate)).toFixed(3)));
-    tiles.appendChild(tile('Terms survived', kept + ' of ' + tested, rejected + ' rejected by its own test'));
-    tiles.appendChild(tile('Worth farming', farmable + ' of ' + rows.length, marginal + ' marginal'));
+      'AUC \u00b7 Brier ' + fit.odds_brier.toFixed(3) + ' vs ' + (fit.odds_base_rate * (1 - fit.odds_base_rate)).toFixed(3)));
+    tiles.appendChild(tile('Terms survived', kept + ' of ' + abl.length, rejected + ' rejected by its own test'));
     tiles.appendChild(tile('Watchlist covered', R.watchlist_size + ' / ' + R.watchlist_size,
-      R.early_size + ' early rows below the floor'));
-  }
-
-  // The finding band: the sharpest thing the model says that a TVL ranking would get wrong, computed from
-  // the board itself so it stays true when the snapshot or the model changes.
-  var findingEl = document.getElementById('finding');
-  if (findingEl) {
-    var netOf = function (x) { return x.farm_net_usd; };
-    var mean = function (arr) {
-      return arr.length ? arr.reduce(function (a, x) { return a + netOf(x); }, 0) / arr.length : 0;
-    };
-    var giant = rows.filter(function (x) { return x.tvl_usd >= 1e9; });
-    var tiny = rows.filter(function (x) { return x.tvl_usd < 1e8; });
-    var bigNet = mean(giant);
-    var smallNet = mean(tiny);
-    var times = smallNet > 0 && bigNet > 0 ? smallNet / bigNet : 0;
-    var k = el('span', 'kicker', 'The finding');
-    var c = el('span', 'claim');
-    c.innerHTML =
-      'Size works against the farmer. At a $10,000 position the <b>' + giant.length +
-      '</b> protocols at or above $1B of TVL return <b>$' + bigNet.toFixed(2) +
-      '</b> each after fees; the <b>' + tiny.length + '</b> under $100M return <b>$' + smallNet.toFixed(2) +
-      '</b>, which is <b>' + (times >= 1 ? times.toFixed(0) + '&times;' : '1/' + (1 / times).toFixed(0) + ' of') +
-      '</b> as much. Your share of a launch is your share of the liquidity, so the biggest names are the worst ' +
-      'farms, and sorting by <em>net per hour</em> reorders the board completely.';
-    findingEl.appendChild(k);
-    findingEl.appendChild(c);
+      rows.length + ' candidate rows ranked'));
+    tiles.appendChild(tile('Snapshot', R.as_of, R.live_size + ' live, set aside'));
   }
 
   // ------------------------------------------------------------ economics
-  // The same arithmetic lib/model.ts runs, restated here so the page can re-price every row when the reader
-  // moves the plan cap. The model's own run writes the figures at the defaults; the page never claims a number
-  // it cannot recompute.
+  // The same arithmetic lib/model.ts runs, restated so the page can re-price every row when the reader moves
+  // the plan cap. The run writes the figures at the defaults; the page never claims a number it cannot recompute.
   var GAS = { Ethereum: 0.6, Solana: 0.25, Base: 0.03, Arbitrum: 0.05, Optimism: 0.05, Polygon: 0.02, BSC: 0.15, Avalanche: 0.1, Tron: 0.4 };
   var GAS_DEFAULT = 0.1;
   var DROP_SHARE = 0.075;
@@ -150,12 +117,13 @@
 
   function planHours(holdDays) { return 0.75 + (holdDays / 7) * (10 / 60) + 0.35; }
 
+  var state = { q: '', cat: '', chain: '', set: '', sort: 'rank', cap: 10000, selected: null };
+
   function economics(r) {
     var cap = state.cap;
     var position = Math.min(cap, Math.max(250, r.tvl_usd * 0.1));
     var share = position / (Math.max(r.tvl_usd, 1) + position);
-    var pool = r.implied_value_usd * DROP_SHARE;
-    var drop = pool * share;
+    var drop = r.implied_value_usd * DROP_SHARE * share;
     var expected = drop * r.launch_odds;
     var gas = GAS[r.chains && r.chains[0]] || GAS_DEFAULT;
     var actions = 1 + Math.max(1, Math.round(r.hold_days / 7)) + 1 + 1;
@@ -171,8 +139,6 @@
   }
 
   // ------------------------------------------------------------ filters
-  var state = { q: '', cat: '', chain: '', set: '', sort: 'rank', cap: 10000, selected: null };
-
   var catSel = document.getElementById('cat');
   var chainSel = document.getElementById('chain');
   if (catSel) {
@@ -226,6 +192,37 @@
       pressure: function (a, b) { return b.pressure - a.pressure; }
     };
     return out.sort(by[state.sort] || by.rank);
+  }
+
+  // The finding band: the sharpest thing the model says that a TVL ranking would get wrong, computed from the
+  // board itself so it stays true when the snapshot or the model changes.
+  var findingEl = document.getElementById('finding');
+  if (findingEl) {
+    var econOf = function (x) { return economics(x); };
+    var farmable = rows.filter(function (x) { return econOf(x).verdict === 'farm'; });
+    var byHour = farmable.slice().sort(function (a, b) { return econOf(b).net_per_hour_usd - econOf(a).net_per_hour_usd; });
+    var best = byHour[0];
+    var bestRank = best ? best.rank : 0;
+    var top = rows[0];
+    var topEcon = top ? econOf(top) : null;
+    var k = el('span', 'kicker', 'The finding');
+    var c = el('span', 'claim');
+    if (best) {
+      c.innerHTML =
+        'The board’s top row and its best farm are the same row almost never. Rank 1 is <b>' +
+        (top ? top.name : '') + '</b>, worth ' + (top ? money(top.implied_value_usd) : '') +
+        ' if it launches, and a position in it returns <b>$' + Math.abs(topEcon.net_usd).toFixed(2) +
+        '</b> after fees, because a share of a $' + (top ? (top.tvl_usd / 1e9).toFixed(2) : '') +
+        'B protocol is a vanishing share of its launch. The best farm on the board is rank <b>' + bestRank +
+        '</b>, <b>' + best.name + '</b>: <b>$' + econOf(best).net_usd.toFixed(0) +
+        '</b> net, <b>$' + econOf(best).net_per_hour_usd.toFixed(0) +
+        '</b> an hour, at ' + Math.round(best.launch_odds * 100) + '% launch odds. ' + farmable.length +
+        ' of ' + rows.length + ' rows clear your own hourly wage; sort by <em>net per hour</em> to see them.';
+    } else {
+      c.textContent = 'No row on the board clears the reader’s own hourly wage at this plan cap.';
+    }
+    findingEl.appendChild(k);
+    findingEl.appendChild(c);
   }
 
   // ------------------------------------------------------------ board

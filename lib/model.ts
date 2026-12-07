@@ -280,9 +280,37 @@ function hasAnyToken(p: SnapshotProtocol): boolean {
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 
-/** Whether a protocol is one the board may rank: pre-token, not an exchange, not a versioned pool. */
+/**
+ * The categories that are a product of a token that already trades, not a protocol waiting for one of its own.
+ * A bridge is plumbing between chains, a liquid-staking receipt is ETH by another name, and a restaked position
+ * is a token restaked again: none of them is a protocol whose token does not exist yet. The watchlist rule
+ * already excludes all of these from its own 40, and applying the same rule to the whole universe is what turns
+ * 342 silent protocols into the 198 that are actually the radar's subject.
+ */
+const STRUCTURAL_CATEGORIES = new Set([
+  'Bridge',
+  'Canonical Bridge',
+  'Cross Chain Bridge',
+  'Liquid Staking',
+  'Liquid Restaking',
+  'Restaked BTC',
+  'CEX',
+]);
+
+/** A name that says it is a wrapped, staked or exchange product of something else. */
+const WRAPPED_NAME = /(wrapped|staked|staking)/i;
+const EXCHANGE_PREFIX = /^(binance|coinbase|bybit|kraken|bitget|okx|bitfinex|gemini)/i;
+
+/**
+ * Whether a protocol is one the radar may rank: pre-token, not a structural product of a token that trades,
+ * not an exchange's own wrapper, and not a versioned pool of another protocol.
+ */
 export function isRankable(p: SnapshotProtocol): boolean {
-  return isPreToken(p) && p.category !== 'CEX' && !VERSIONED.test(p.name);
+  if (!isPreToken(p)) return false;
+  const name = p.name ?? '';
+  if (p.category !== null && STRUCTURAL_CATEGORIES.has(p.category)) return false;
+  if (VERSIONED.test(name) || WRAPPED_NAME.test(name) || EXCHANGE_PREFIX.test(name)) return false;
+  return true;
 }
 
 /**
@@ -853,6 +881,7 @@ export function impliedValue(
   categoryAdj: Map<string, number>,
   model: ModelConstants,
   dates: Map<string, number>,
+  odds: Odds,
 ): Scored {
   const age = ageDays(asOf, protocol.listed_at);
   const pressure = launchPressure(protocol, asOf, dates);
@@ -868,7 +897,11 @@ export function impliedValue(
   // than one listed last month, at equal size and growth. Stated as a prior, bounded, and never fitted.
   const silence = 1 + model.silence_weight * (pressure.score - model.silence_pivot) * 2;
   const multiple = 10 ** (sDex + cDex) * growthMultiplier * liquidity * silence;
-  const implied = Math.max(1, Math.round(protocol.tvl_usd * multiple * model.prior_launch_odds));
+  // The board ranks EXPECTED value: the conditional value a launch would create, times the fitted probability
+  // that a launch happens at all. Using a flat 50% prior here while the farm economics used the fitted odds
+  // would put two different numbers on the same page, and the flat prior is what let a Risk Curator — a sector
+  // where 1 of 39 protocols has ever issued a token — sit at rank 1.
+  const implied = Math.max(1, Math.round(protocol.tvl_usd * multiple * odds.probability));
   return {
     implied,
     sizeCurveDex: sDex,
@@ -1144,8 +1177,10 @@ export function buildBoard(snapshot: Snapshot, fitted?: Fitted): BoardRow[] {
   for (const p of early) chosen.set(p.slug, p);
 
   const scored = [...chosen.values()].map((p) => {
-    const s = impliedValue(p, snapshot.as_of, curve, categoryAdj, model, dates);
+    // The odds come first: the value is conditional on a launch, so the probability is an input to it rather
+    // than a separate column beside it.
     const odds = launchOdds(p, snapshot.as_of, oddsModel);
+    const s = impliedValue(p, snapshot.as_of, curve, categoryAdj, model, dates, odds);
     const econ = farmEconomics(p, s.implied, odds, holdDaysFor(s.age));
     return { p, s, odds, econ };
   });

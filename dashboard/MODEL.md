@@ -7,9 +7,17 @@ spreadsheet with a stylesheet.
 
 ## 1. A working radar
 
-The board covers all 40 watchlist protocols and 186 more pre-token protocols below the watchlist's $50M floor,
-so it answers the bounty's question — which protocol launches next — before a protocol is large enough to be
-obvious. The 24 protocols that already trade are kept in their own table and never mixed into the ranking,
+The board covers all 40 watchlist protocols and the pre-token protocols that could actually issue a token,
+which is a smaller set than "every protocol recording no token":
+
+    all pre-token (no market cap, no gecko id, no symbol)        342
+    less the structural products of a token that already trades   144
+      bridges, canonical and cross-chain bridges, liquid staking,
+      liquid restaking, restaked BTC, CEX, and any name carrying
+      "wrapped", "staked" or "staking" or an exchange's prefix
+    = the candidate universe                                      198
+
+Those 198 are the radar's subject, and the board ranks the ones it can price. The 24 protocols that already trade are kept in their own table and never mixed into the ranking,
 because their market cap is a fact and every ranked value is an estimate. The page shows, for every row, the
 inputs, the arithmetic and a farm plan; nothing on it is a number without a computation behind it.
 
@@ -42,6 +50,13 @@ then by a shrunk amount. Of the 34 categories in the snapshot, 11 clear that flo
 category with a single priced protocol would claim a coefficient from one observation — and this snapshot has
 exactly that case: "Chain" has one priced protocol, and without the floor it would have moved a whole category's
 price by 0.12 dex.
+
+**The board ranks expected value, not conditional value.** The implied value is the conditional value a launch
+would create — times the fitted probability that a launch happens at all. This matters more than it sounds: a
+flat 50% prior in the value term while the economics used the fitted odds put two different numbers on the same
+page, and it is what let a Risk Curator sit at rank 1 in an earlier version of this entry. Of 39 Risk Curators
+in the snapshot exactly one has ever issued a token. Ranking a sector that structurally does not launch at the
+top of a launch radar is the failure this page exists to avoid.
 
 **Nothing is a hardcoded protocol name.** The same function scores every row, and every fit is recomputed from
 whatever snapshot the program is handed, so a later snapshot refits itself.
@@ -102,10 +117,12 @@ launch is its share of the protocol's liquidity:
     net       = expected - fees
     net/hour  = net / the hours the plan asks for
 
-The result is the page's headline finding, and it is not the one a TVL ranking implies: at a $10,000 position
-the four protocols at or above $1B of TVL return **$2.82** each after fees, while the 199 under $100M return
-**$30.86** — eleven times as much. Size works against the farmer. Sorting by net per hour reorders the board
-completely, and that reordering is the reason to read this page rather than a TVL table.
+The result is the page's headline finding, and it is not the one a TVL ranking implies: **the board's top row and
+its best farm are almost never the same row.** Rank 1 is worth $20.4M if it launches, and a $10,000 position in
+it returns **$2.65** after fees, because a share of a $1.5B protocol is a vanishing share of its launch. The best
+farm on the board is rank 25: **$205 net, $113 an hour, at 83% launch odds.** 29 of 183 rows clear the reader's
+own hourly wage. That gap between "most valuable" and "worth doing" is the reason to read this page rather than a
+TVL table, and it is why the board sorts by net per hour as well as by value.
 
 Three of the numbers in that arithmetic are the reader's, not the model's, and the page exposes the first as a
 control: the position committed (a select from $1,000 to $50,000), the 7.5% of a launch that reaches users
