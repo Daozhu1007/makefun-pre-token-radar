@@ -408,16 +408,20 @@
     cell('Net per hour', (econ.net_per_hour_usd >= 0 ? '$' : '−$') + Math.abs(econ.net_per_hour_usd).toFixed(2));
     detail.appendChild(g);
 
+    // The arithmetic, term by term, ending in the split that matters: what a launch would be worth, and what
+    // the odds of one happening make of that.
+    var conditional = r.launch_odds > 0 ? r.implied_value_usd / r.launch_odds : r.implied_value_usd;
     var curveExpl = el('p', 'dp-foot');
     var stage = [];
     stage.push('At ' + money(r.tvl_usd) + ' of TVL the fitted curve gives ' + mult(Math.pow(10, r.size_curve_dex)) + '.');
     if (Math.abs(r.category_dex) > 0.005) {
-      stage.push('Its category moves that by ' + (r.category_dex >= 0 ? '+' : '') + r.category_dex.toFixed(2) + ' dex, because protocols in it price above the curve at equal size.');
+      stage.push('Its category moves that by ' + (r.category_dex >= 0 ? '+' : '') + r.category_dex.toFixed(2) + ' dex.');
     }
-    if (Math.abs(r.growth_multiplier - 1) > 0.005) {
-      stage.push('Seven-day growth adjusts it ' + r.growth_multiplier.toFixed(2) + '×.');
+    if (Math.abs(r.liquidity_multiplier - 1) > 0.005) {
+      stage.push('' + r.chains.length + ' chains cost it ' + ((1 - r.liquidity_multiplier) * 100).toFixed(0) + '% of its value to farm.');
     }
-    stage.push('On even launch odds the result is ' + mult(r.ev_multiple) + ' of TVL, or ' + money(r.implied_value_usd) + '.');
+    stage.push('That prices a launch at ' + mult(r.ev_multiple / r.launch_odds) + ' of TVL, or ' + money(conditional) + '.');
+    stage.push('The fitted odds of a launch are ' + Math.round(r.launch_odds * 100) + '%, so the expected value this board ranks is ' + money(r.implied_value_usd) + '.');
     curveExpl.textContent = stage.join(' ');
     detail.appendChild(curveExpl);
 
