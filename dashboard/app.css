@@ -201,3 +201,12 @@ td.verdict { font: 600 10px/1 var(--mono); letter-spacing: 0.06em; text-transfor
 td.verdict.v-farm { color: var(--accent); }
 td.verdict.v-marginal { color: var(--warm); }
 td.verdict.v-skip { color: var(--dim); }
+
+/* The interval a point estimate came from: quieter than the number, louder than a footnote. */
+.dp-band {
+  margin: 0 0 12px; padding: 9px 11px; border-radius: var(--r-sm);
+  background: var(--surface-2); border: 1px solid var(--line);
+  font: 500 11.5px/1.6 var(--mono); color: var(--muted);
+}
+.dp-band b { color: var(--ink); font-weight: 600; }
+.dp-band-note { color: var(--dim); font-size: 10.5px; }

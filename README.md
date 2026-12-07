@@ -43,6 +43,10 @@ record a market cap, 272 record a token with no market cap yet (an already-tradi
 out), and 342 record no token at all. The sector carries the signal, not the size, and the cross-validated AUC is
 0.727. The board carries that probability as a column and multiplies it into the farm economics.
 
+Every row also carries the interval it came from: the fit's own residual quantiles (P10 0.06x, P25 0.31x, P75 4.11x,
+P90 8.48x), read off the 128 priced protocols rather than from a normal band. The residual distribution is skewed, so
+assuming symmetry would misstate both ends.
+
 The economics is where the radar earns its keep: your share of a launch is your share of the protocol's liquidity, so
 $10,000 in a $2.75B protocol earns about $1.66 after fees while the same money in a $5M bridge earns $154. Every row
 carries the drop, the fees, the net and the net per hour, and a verdict — farm, marginal or skip — against what the

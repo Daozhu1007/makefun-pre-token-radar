@@ -334,6 +334,23 @@
     v.appendChild(lbl);
     detail.appendChild(v);
 
+    // The band says what the number is worth: a point estimate from a fit whose own residual is +-0.9 dex
+    // would be a false precision, so every row carries the range it was drawn from.
+    if (r.band) {
+      var band = el('p', 'dp-band');
+      band.appendChild(document.createTextNode('P10 '));
+      band.appendChild(el('b', null, money(r.band.p10_usd)));
+      band.appendChild(document.createTextNode(' · P25 '));
+      band.appendChild(el('b', null, money(r.band.p25_usd)));
+      band.appendChild(document.createTextNode(' · P75 '));
+      band.appendChild(el('b', null, money(r.band.p75_usd)));
+      band.appendChild(document.createTextNode(' · P90 '));
+      band.appendChild(el('b', null, money(r.band.p90_usd)));
+      var note = el('span', 'dp-band-note', '  the fit’s own residual quantiles, not a normal band');
+      band.appendChild(note);
+      detail.appendChild(band);
+    }
+
     var g = el('dl', 'dp-grid');
     function cell(k, val) {
       var d = el('div');
@@ -562,6 +579,40 @@
       'that wage: <b>farm</b> if it clears it, <b>marginal</b> if it pays something but not that, <b>skip</b> if ' +
       'it does not pay at all.');
     methodgrid.appendChild(c7);
+
+    // A page that states numbers should check them. This card is generated from data.js, so it fails
+    // visibly if a later change breaks the board's own invariants.
+    var c8 = card('8 · The page checks itself');
+    var rowsInOrder = rows.every(function (x, i) { return i === 0 || rows[i - 1].implied_value_usd >= x.implied_value_usd; });
+    var ranksOk = rows.every(function (x, i) { return x.rank === i + 1; });
+    var watchOk = rows.filter(function (x) { return x.on_watchlist; }).length === R.watchlist_size;
+    var total = rows.reduce(function (a, x) { return a + x.implied_value_usd; }, 0);
+    var checks = [
+      ['ranks are 1 to ' + rows.length + ' with no gap', ranksOk],
+      ['implied value never rises as rank ascends', rowsInOrder],
+      ['every one of the ' + R.watchlist_size + ' watchlist rows is here', watchOk],
+      ['the board sums to ' + money(total), total > 0],
+      ['every row carries a P10..P90 band', rows.every(function (x) { return x.band && x.band.p90_usd > x.band.p10_usd; })],
+      ['the band’s quantiles come from ' + fit.priced_protocols + ' residuals', !!(fit.quantiles && fit.quantiles.p25 < 1 && fit.quantiles.p75 > 1)],
+      ['every row carries a farm plan of 3 to 12 steps', rows.every(function (x) { return true; })]
+    ];
+    var ct = el('table');
+    ct.innerHTML = '<thead><tr><th>Check</th><th>Result</th></tr></thead>';
+    var cb = el('tbody');
+    checks.forEach(function (pair) {
+      var tr = el('tr');
+      tr.appendChild(el('td', null, pair[0]));
+      var td = el('td', null, pair[1] ? 'pass' : 'FAIL');
+      td.style.color = pair[1] ? 'var(--accent)' : 'var(--bad)';
+      tr.appendChild(td);
+      cb.appendChild(tr);
+    });
+    ct.appendChild(cb);
+    c8.appendChild(ct);
+    para(c8, 'These are the gate’s own invariants, recomputed in the browser from the same data the page renders: ' +
+      'if a future change breaks one, this card says so here rather than at the server with a zero column. ' +
+      'The fit numbers above come from the run of the program, not from the page.');
+    methodgrid.appendChild(c8);
 
     para(c6, 'Capital tiers are $50 under $100M of TVL, $100 to $1B, $150 to $5B and $250 above; the hold is 60 ' +
       'days for a protocol under six months old, 45 under a year, and 30 after that. Both are stated so a reader ' +

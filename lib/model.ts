@@ -97,11 +97,14 @@ export interface ModelFit {
   silence_weight: number;
   silence_pivot: number;
   bulk_dates: number;
+  quantiles: CurveQuantiles;
   cv_mae_curve: number;
   cv_mae_flat: number;
   cv_rmse_curve: number;
   cv_rmse_flat: number;
   odds_auc: number;
+  odds_brier: number;
+  odds_base_rate: number;
   odds_traded: number;
   odds_registered: number;
   odds_silent: number;
@@ -193,6 +196,7 @@ export interface RadarRow {
   capital_usd: number;
   hold_days: number;
   launch_odds: number;
+  band: ValueBand;
   category_logodds: number;
   farm_net_usd: number;
   farm_net_per_hour_usd: number;
@@ -305,6 +309,10 @@ export interface OddsModel {
   scale: Record<string, { mean: number; sd: number }>;
   /** Cross-validated AUC of the fit: the page quotes this, whatever it is. */
   auc: number;
+  /** Cross-validated Brier score of the same fit: mean squared error of the probability itself. */
+  brier: number;
+  /** The base rate, for the Brier score's no-skill reference. */
+  base_rate: number;
   /** How many protocols of each state the snapshot holds. */
   traded: number;
   registered: number;
@@ -405,6 +413,7 @@ export function fitOdds(snapshot: Snapshot, curve: SizeCurve): OddsModel {
   // Five-fold cross-validation of the same fit, for the AUC the page prints.
   const fold = 5;
   const scores = new Array<number>(rows.length).fill(0);
+  const probs = new Array<number>(rows.length).fill(0.5);
   for (let k = 0; k < fold; k++) {
     const tr: number[] = [];
     const te: number[] = [];
@@ -415,8 +424,16 @@ export function fitOdds(snapshot: Snapshot, curve: SizeCurve): OddsModel {
       let z = wk[dim - 1]!;
       for (let d = 0; d < dim - 1; d++) z += wk[d]! * X[i]![d]!;
       scores[i] = z;
+      probs[i] = 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
     }
   }
+  // The Brier score is the honest companion to the AUC: an AUC says the ordering is right, a Brier score
+  // says the probabilities themselves are calibrated. The base rate is the no-skill reference both are read
+  // against.
+  let brierSum = 0;
+  for (let i = 0; i < rows.length; i++) brierSum += (probs[i]! - y[i]!) ** 2;
+  const brier = brierSum / Math.max(1, rows.length);
+  const baseRate = y.reduce((a, b) => a + b, 0) / Math.max(1, y.length);
 
   // Report each coefficient in the units the page states: per standard deviation for the numeric features,
   // so a reader can compare the terms, and per category as a plain dummy.
@@ -430,6 +447,8 @@ export function fitOdds(snapshot: Snapshot, curve: SizeCurve): OddsModel {
     categories,
     scale,
     auc: rankAuc(scores, y),
+    brier: round4(brier),
+    base_rate: round4(baseRate),
     traded: traded.length,
     registered,
     silent: silent.length,
@@ -489,6 +508,70 @@ function rankAuc(scores: number[], labels: number[]): number {
   const nNeg = n - nPos;
   if (nPos === 0 || nNeg === 0) return 0.5;
   return Math.max(0, Math.min(1, (rankSum - (nPos * (nPos + 1)) / 2) / (nPos * nNeg)));
+}
+
+/**
+ * The interval around a row's implied value, from the size curve's own residuals.
+ *
+ * A point estimate invites a reader to believe a number the fit itself says is uncertain by a factor of
+ * eight. The band is the honest presentation, and it is built from the residuals of the very fit that
+ * produced the number rather than from a normal approximation to them: the residual distribution is skewed
+ * (its 25th percentile is 0.31x while its 75th is 4.11x), so assuming symmetry would misstate both ends.
+ * Every priced protocol's residual is kept, sorted, and read at the four quantiles the page shows.
+ */
+export interface ValueBand {
+  p10_usd: number;
+  p25_usd: number;
+  p75_usd: number;
+  p90_usd: number;
+  /** The four quantile factors themselves, so the page can print the multiplier it applied. */
+  factors: { p10: number; p25: number; p75: number; p90: number };
+}
+
+/**
+ * The residual quantiles of the size-curve fit: the multiplicative factors the band is made of. Computed
+ * once per fit and carried on the curve, because recomputing them per row would be the same numbers 226
+ * times.
+ */
+export interface CurveQuantiles {
+  p10: number;
+  p25: number;
+  p75: number;
+  p90: number;
+}
+
+/** Read a sorted array's value at a quantile by linear interpolation between neighbours. */
+function quantile(sorted: number[], q: number): number {
+  if (sorted.length === 0) return 0;
+  if (sorted.length === 1) return sorted[0]!;
+  const pos = (sorted.length - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  if (lo === hi) return sorted[lo]!;
+  return sorted[lo]! * (1 - (pos - lo)) + sorted[hi]! * (pos - lo);
+}
+
+/** The residual quantiles of a fit, as multiplicative factors on the curve's multiple. */
+function curveQuantiles(priced: Priced[], curve: SizeCurve): CurveQuantiles {
+  if (priced.length < 8) return { p10: 0.1, p25: 0.4, p75: 2.5, p90: 10 };
+  const resids = priced.map((r) => r.lratio - sizeCurveDex(r.p.tvl_usd, curve)).sort((a, b) => a - b);
+  return {
+    p10: round4(10 ** quantile(resids, 0.1)),
+    p25: round4(10 ** quantile(resids, 0.25)),
+    p75: round4(10 ** quantile(resids, 0.75)),
+    p90: round4(10 ** quantile(resids, 0.9)),
+  };
+}
+
+/** The interval around one row's value, from the fit's own residual quantiles. */
+export function valueBand(implied: number, q: CurveQuantiles): ValueBand {
+  return {
+    p10_usd: Math.max(1, Math.round(implied * q.p10)),
+    p25_usd: Math.max(1, Math.round(implied * q.p25)),
+    p75_usd: Math.max(1, Math.round(implied * q.p75)),
+    p90_usd: Math.max(1, Math.round(implied * q.p90)),
+    factors: q,
+  };
 }
 
 /**
@@ -802,6 +885,7 @@ export type BoardContext = ReturnType<typeof buildBoard>;
 /** The context a board is built in: the fit, its category map, and the constants. */
 export interface Fitted {
   curve: SizeCurve;
+  quantiles: CurveQuantiles;
   categories: CategoryFit[];
   model: ModelConstants;
   fit: ModelFit;
@@ -813,6 +897,7 @@ export function fitModel(snapshot: Snapshot): Fitted {
   const priced = pricedProtocols(snapshot.protocols);
   const curve = fitSizeCurve(priced);
   const categories = fitCategories(priced, curve);
+  const quantiles = curveQuantiles(priced, curve);
   const growth = fitGrowth(snapshot.protocols);
   const model: ModelConstants = {
     prior_launch_odds: 0.5,
@@ -862,23 +947,26 @@ export function fitModel(snapshot: Snapshot): Fitted {
     silence_weight: model.silence_weight,
     silence_pivot: model.silence_pivot,
     bulk_dates: bulkDateCount(snapshot.protocols),
+    quantiles,
     cv_mae_curve: maeCurve / denom,
     cv_mae_flat: maeFlat / denom,
     cv_rmse_curve: Math.sqrt(rmseCurve / denom),
     cv_rmse_flat: Math.sqrt(rmseFlat / denom),
     odds_auc: oddsModel.auc,
+    odds_brier: oddsModel.brier,
+    odds_base_rate: oddsModel.base_rate,
     odds_traded: oddsModel.traded,
     odds_registered: oddsModel.registered,
     odds_silent: oddsModel.silent,
     launch_rate: withToken / Math.max(1, snapshot.protocols.length),
     prior_launch_odds: model.prior_launch_odds,
   };
-  return { curve, categories, model, fit, odds: oddsModel };
+  return { curve, quantiles, categories, model, fit, odds: oddsModel };
 }
 
 /** The protocols the board ranks: every watchlist slug, then the early radar, ranked by implied value. */
 export function buildBoard(snapshot: Snapshot, fitted?: Fitted): BoardRow[] {
-  const { curve, categories, model, odds: oddsModel } = fitted ?? fitModel(snapshot);
+  const { curve, quantiles, categories, model, odds: oddsModel } = fitted ?? fitModel(snapshot);
   const categoryAdj = new Map<string, number>(categories.map((c) => [c.category, c.adj_dex]));
   const dates = listingDateCounts(snapshot.protocols);
   const index = bySlug(snapshot.protocols);
@@ -932,6 +1020,7 @@ export function buildBoard(snapshot: Snapshot, fitted?: Fitted): BoardRow[] {
       pressure_label: s.pressure.label,
       bulk_date: s.pressure.bulk_date,
       launch_odds: round4(odds.probability),
+      band: valueBand(s.implied, quantiles),
       category_logodds: odds.category_logodds,
       farm: econ,
     },
@@ -1154,6 +1243,7 @@ export function radarRow(row: BoardRow): RadarRow {
     capital_usd: capital,
     hold_days: hold,
     launch_odds: row.model.launch_odds,
+    band: row.model.band,
     category_logodds: row.model.category_logodds,
     farm_net_usd: row.model.farm.net_usd,
     farm_net_per_hour_usd: row.model.farm.net_per_hour_usd,
