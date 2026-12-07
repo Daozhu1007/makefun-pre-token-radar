@@ -210,3 +210,19 @@ td.verdict.v-skip { color: var(--dim); }
 }
 .dp-band b { color: var(--ink); font-weight: 600; }
 .dp-band-note { color: var(--dim); font-size: 10.5px; }
+
+/* The finding band: the one thing the model learned that a TVL table cannot show. It sits under the
+   tiles because it is the answer to "why should I read this page rather than sort by TVL". */
+.finding {
+  margin-top: 18px; padding: 15px 17px; border-radius: var(--r);
+  background: linear-gradient(100deg, rgba(79, 209, 165, 0.09), rgba(111, 168, 245, 0.06) 60%, transparent);
+  border: 1px solid rgba(79, 209, 165, 0.22);
+  display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+}
+.finding .kicker {
+  font: 600 9.5px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--accent); white-space: nowrap;
+}
+.finding .claim { font-size: 14.5px; line-height: 1.5; color: var(--ink); max-width: 96ch; }
+.finding .claim b { color: var(--accent); font-weight: 650; }
+.finding .claim em { color: var(--warm); font-style: normal; font-weight: 600; }

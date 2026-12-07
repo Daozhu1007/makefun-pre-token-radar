@@ -187,6 +187,32 @@
     };
   }
 
+  // The finding band: the sharpest thing the model says that a TVL ranking would get wrong, computed from
+  // the board itself so it stays true when the snapshot or the model changes.
+  var findingEl = document.getElementById('finding');
+  if (findingEl) {
+    var netOf = function (x) { return x.farm_net_usd; };
+    var mean = function (arr) {
+      return arr.length ? arr.reduce(function (a, x) { return a + netOf(x); }, 0) / arr.length : 0;
+    };
+    var giant = rows.filter(function (x) { return x.tvl_usd >= 1e9; });
+    var tiny = rows.filter(function (x) { return x.tvl_usd < 1e8; });
+    var bigNet = mean(giant);
+    var smallNet = mean(tiny);
+    var times = smallNet > 0 && bigNet > 0 ? smallNet / bigNet : 0;
+    var k = el('span', 'kicker', 'The finding');
+    var c = el('span', 'claim');
+    c.innerHTML =
+      'Size works against the farmer. At a $10,000 position the <b>' + giant.length +
+      '</b> protocols at or above $1B of TVL return <b>$' + bigNet.toFixed(2) +
+      '</b> each after fees; the <b>' + tiny.length + '</b> under $100M return <b>$' + smallNet.toFixed(2) +
+      '</b>, which is <b>' + (times >= 1 ? times.toFixed(0) + '&times;' : '1/' + (1 / times).toFixed(0) + ' of') +
+      '</b> as much. Your share of a launch is your share of the liquidity, so the biggest names are the worst ' +
+      'farms, and sorting by <em>net per hour</em> reorders the board completely.';
+    findingEl.appendChild(k);
+    findingEl.appendChild(c);
+  }
+
   // ------------------------------------------------------------ board
   var tbody = document.getElementById('rows');
   var countEl = document.getElementById('count');

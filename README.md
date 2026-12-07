@@ -52,6 +52,10 @@ Every row also carries the interval it came from: the fit's own residual quantil
 P90 8.48x), read off the 128 priced protocols rather than from a normal band. The residual distribution is skewed, so
 assuming symmetry would misstate both ends.
 
+The finding the page leads with is the one a TVL table cannot show: at a $10,000 position the four protocols at or
+above $1B of TVL return $2.82 each after fees, and the 199 under $100M return $30.86 — eleven times as much. Size works
+against the farmer, because a position's share of a launch is its share of the liquidity.
+
 The economics is where the radar earns its keep: your share of a launch is your share of the protocol's liquidity, so
 $10,000 in a $2.75B protocol earns about $1.66 after fees while the same money in a $5M bridge earns $154. Every row
 carries the drop, the fees, the net and the net per hour, and a verdict — farm, marginal or skip — against what the
