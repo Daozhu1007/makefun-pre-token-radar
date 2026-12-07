@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pre-Token Radar: which protocol launches next, and what farming it returns</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#board">Skip to the board</a>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="brandline">
+      <span class="mark" aria-hidden="true">◎</span>
+      <h1>Pre-Token Radar</h1>
+      <span class="tag" id="tag">radar-2</span>
+    </div>
+    <p class="deck" id="deck">Every protocol in the snapshot, priced by the market's own multiple of TVL.</p>
+    <dl class="tiles" id="tiles"></dl>
+  </div>
+</header>
+
+<nav class="toolbar wrap" aria-label="Board controls">
+  <div class="controls">
+    <label class="field">
+      <span>Search</span>
+      <input id="q" type="search" placeholder="protocol or chain" autocomplete="off">
+    </label>
+    <label class="field">
+      <span>Category</span>
+      <select id="cat"><option value="">All categories</option></select>
+    </label>
+    <label class="field">
+      <span>Chain</span>
+      <select id="chain"><option value="">All chains</option></select>
+    </label>
+    <label class="field">
+      <span>Set</span>
+      <select id="set">
+        <option value="">All rows</option>
+        <option value="watch">Watchlist only</option>
+        <option value="early">Early radar only</option>
+        <option value="hot">Growing over 5%</option>
+        <option value="cold">Falling over 5%</option>
+        <option value="silent">Long silence, no token</option>
+        <option value="cheap">Farmable under $100</option>
+        <option value="bulk">Bulk-dated listings</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>Sort</span>
+      <select id="sort">
+        <option value="rank">Rank (implied value)</option>
+        <option value="efficiency">Value per dollar locked</option>
+        <option value="value">Implied value</option>
+        <option value="cheapest">Cheapest to farm</option>
+        <option value="tvl">TVL</option>
+        <option value="growth">7-day growth</option>
+        <option value="age">Age</option>
+        <option value="pressure">Launch pressure</option>
+      </select>
+    </label>
+  </div>
+  <p class="count" id="count" role="status" aria-live="polite"></p>
+</nav>
+
+<main class="wrap" id="board" tabindex="-1">
+  <div class="layout">
+    <section class="boardpane" aria-labelledby="boardhead">
+      <h2 id="boardhead" class="sr">The ranked board</h2>
+      <div class="scroller">
+        <table class="board">
+          <thead>
+            <tr>
+              <th scope="col" class="num">#</th>
+              <th scope="col">Protocol</th>
+              <th scope="col">Category</th>
+              <th scope="col" class="num">TVL</th>
+              <th scope="col" class="num">7d</th>
+              <th scope="col" class="num">Multiple</th>
+              <th scope="col" class="num">Implied value</th>
+              <th scope="col" class="num">Cost to farm</th>
+              <th scope="col" class="num">Silence</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="empty" hidden>No row matches those filters. Clear the search or widen the set.</p>
+    </section>
+
+    <aside class="detailpane" id="detail" aria-live="polite"></aside>
+  </div>
+
+  <section class="method" aria-labelledby="cathead">
+    <h2 id="cathead">The best row in every category</h2>
+    <p class="note">The board is one list, and one list is always won by whichever category holds the largest TVL.
+      This view is the same model read across categories instead of down one: each card is that category’s
+      highest implied value, so a reader who cares about one sector sees its best row without scrolling past
+      twenty Risk Curators. The bar is the category’s top value against the board’s.</p>
+    <div class="catgrid" id="catgrid"></div>
+  </section>
+
+  <section class="method" aria-labelledby="methodhead">
+    <h2 id="methodhead">How every number on this board was measured</h2>
+    <div class="methodgrid" id="methodgrid"></div>
+  </section>
+
+  <section class="method" aria-labelledby="livehead">
+    <h2 id="livehead">Already trading: the market's own multiple, for comparison</h2>
+    <p class="note">These protocols record a token, so the board does not rank them. They are here because they are
+      what the size curve was fitted on: the multiple the board gives a pre-token protocol at some TVL is what a
+      traded protocol of that size is worth today.</p>
+    <div class="scroller short">
+      <table class="board live">
+        <thead>
+          <tr><th scope="col">Protocol</th><th scope="col">Category</th><th scope="col" class="num">TVL</th>
+            <th scope="col" class="num">Market cap</th><th scope="col" class="num">mcap / TVL</th><th scope="col" class="num">7d</th></tr>
+        </thead>
+        <tbody id="liverows"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p id="provenance"></p>
+</footer>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
