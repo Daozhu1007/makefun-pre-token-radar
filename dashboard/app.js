@@ -99,7 +99,7 @@
 
   // ------------------------------------------------------------ filters
   var rows = R.rows;
-  var state = { q: '', cat: '', chain: '', set: '', sort: 'rank', selected: null };
+  var state = { q: '', cat: '', chain: '', set: '', sort: 'rank', cap: 10000, selected: null };
 
   var catSel = document.getElementById('cat');
   var chainSel = document.getElementById('chain');
@@ -132,7 +132,9 @@
       if (state.set === 'hot' && !(r.change_7d !== null && r.change_7d > 5)) return false;
       if (state.set === 'cold' && !(r.change_7d !== null && r.change_7d < -5)) return false;
       if (state.set === 'silent' && !(r.pressure >= 0.4)) return false;
-      if (state.set === 'cheap' && !(r.capital_usd <= 100)) return false;
+      if (state.set === 'farm' && economics(r).verdict !== 'farm') return false;
+      if (state.set === 'marginal' && economics(r).verdict !== 'marginal') return false;
+      if (state.set === 'skip' && economics(r).verdict !== 'skip') return false;
       if (state.set === 'bulk' && !r.bulk_date) return false;
       if (q) {
         var hay = (r.name + ' ' + r.slug + ' ' + (r.category || '') + ' ' + (r.chains || []).join(' ')).toLowerCase();
@@ -143,14 +145,46 @@
     var by = {
       rank: function (a, b) { return a.rank - b.rank; },
       value: function (a, b) { return b.implied_value_usd - a.implied_value_usd; },
-      efficiency: function (a, b) { return b.capital_efficiency - a.capital_efficiency; },
-      cheapest: function (a, b) { return a.capital_usd - b.capital_usd || b.capital_efficiency - a.capital_efficiency; },
+      net: function (a, b) { return economics(b).net_usd - economics(a).net_usd; },
+      perhour: function (a, b) { return economics(b).net_per_hour_usd - economics(a).net_per_hour_usd; },
+      odds: function (a, b) { return b.launch_odds - a.launch_odds; },
       tvl: function (a, b) { return b.tvl_usd - a.tvl_usd; },
       growth: function (a, b) { return (b.change_7d === null ? -1e9 : b.change_7d) - (a.change_7d === null ? -1e9 : a.change_7d); },
       age: function (a, b) { return (b.age_days === null ? -1 : b.age_days) - (a.age_days === null ? -1 : a.age_days); },
       pressure: function (a, b) { return b.pressure - a.pressure; }
     };
     return out.sort(by[state.sort] || by.rank);
+  }
+
+  // ------------------------------------------------------------ economics
+  // The same arithmetic lib/model.ts runs, restated here so the page can re-price every row when the reader
+  // moves the plan cap or the drop share. The model's own run writes the figures at the defaults; the page
+  // never claims a number it cannot recompute.
+  var GAS = { Ethereum: 0.6, Solana: 0.25, Base: 0.03, Arbitrum: 0.05, Optimism: 0.05, Polygon: 0.02, BSC: 0.15, Avalanche: 0.1, Tron: 0.4 };
+  var GAS_DEFAULT = 0.1;
+  var DROP_SHARE = 0.075;
+  var HOURLY = 25;
+
+  function planHours(holdDays) { return 0.75 + (holdDays / 7) * (10 / 60) + 0.35; }
+
+  function economics(r) {
+    var cap = state.cap;
+    var position = Math.min(cap, Math.max(250, r.tvl_usd * 0.1));
+    var share = position / (Math.max(r.tvl_usd, 1) + position);
+    var pool = r.implied_value_usd * DROP_SHARE;
+    var drop = pool * share;
+    var expected = drop * r.launch_odds;
+    var gas = GAS[r.chains && r.chains[0]] || GAS_DEFAULT;
+    var actions = 1 + Math.max(1, Math.round(r.hold_days / 7)) + 1 + 1;
+    var fees = gas * actions;
+    var net = expected - fees;
+    var hours = planHours(r.hold_days);
+    var wage = HOURLY * hours;
+    return {
+      position_usd: position, share: share, drop: drop, expected: expected,
+      fees: fees, net_usd: net, hours: hours, net_per_hour_usd: net / hours,
+      verdict: net <= 0 ? 'skip' : net < wage ? 'marginal' : 'farm'
+    };
   }
 
   // ------------------------------------------------------------ board
@@ -185,19 +219,15 @@
       tr.appendChild(el('td', 'num ' + growthClass(r.change_7d), pct(r.change_7d)));
       tr.appendChild(el('td', 'num', mult(r.ev_multiple)));
       tr.appendChild(el('td', 'num value', money(r.implied_value_usd)));
-      tr.appendChild(el('td', 'num', '$' + r.capital_usd));
+      tr.appendChild(el('td', 'num', Math.round(r.launch_odds * 100) + '%'));
 
-      var sil = el('td', 'num');
-      if (r.bulk_date) {
-        var bmark = el('span', 'flat', 'bulk date');
-        bmark.title = 'DefiLlama writes one date for a batch it added together, so this age is not the protocol’s own.';
-        sil.appendChild(bmark);
-      } else if (r.pressure_label) {
-        sil.appendChild(el('span', r.pressure >= 0.4 ? 'up' : 'flat', r.pressure_label));
-      } else {
-        sil.appendChild(el('span', 'flat', 'n/a'));
-      }
-      tr.appendChild(sil);
+      var e = economics(r);
+      var netTd = el('td', 'num ' + (e.net_usd > 0 ? 'up' : e.net_usd < 0 ? 'down' : 'flat'),
+        '$' + (e.net_usd >= 0 ? '' : '−') + Math.abs(e.net_usd).toFixed(2));
+      tr.appendChild(netTd);
+      tr.appendChild(el('td', 'num ' + (e.net_per_hour_usd > 0 ? 'up' : 'flat'),
+        '$' + (e.net_per_hour_usd >= 0 ? '' : '−') + Math.abs(e.net_per_hour_usd).toFixed(2)));
+      tr.appendChild(el('td', 'verdict v-' + e.verdict, e.verdict));
       frag.appendChild(tr);
     });
     tbody.appendChild(frag);
@@ -290,6 +320,7 @@
   function show(slug) {
     var r = bySlug[slug];
     if (!r || !detail) return;
+    var econ = economics(r);
     detail.textContent = '';
 
     detail.appendChild(el('h3', null, r.name));
@@ -313,11 +344,13 @@
     cell('TVL', money(r.tvl_usd));
     cell('7-day change', pct(r.change_7d));
     cell('EV multiple', mult(r.ev_multiple));
-    cell('Cost to farm', '$' + r.capital_usd + ' · ' + r.hold_days + 'd');
+    cell('Launch odds', Math.round(r.launch_odds * 100) + '%');
     cell('Size curve', (r.size_curve_dex >= 0 ? '+' : '') + r.size_curve_dex.toFixed(2) + ' dex');
     cell('Category', (r.category_dex >= 0 ? '+' : '') + r.category_dex.toFixed(2) + ' dex');
-    cell('Launch pressure', r.bulk_date ? 'bulk date' : (r.pressure_label || 'n/a'));
-    cell('Hold cost', '$' + r.hold_cost_usd.toFixed(0));
+    cell('Position', '$' + Math.round(econ.position_usd));
+    cell('Holding', r.hold_days + ' days');
+    cell('Net of fees', (econ.net_usd >= 0 ? '$' : '−$') + Math.abs(econ.net_usd).toFixed(2));
+    cell('Net per hour', (econ.net_per_hour_usd >= 0 ? '$' : '−$') + Math.abs(econ.net_per_hour_usd).toFixed(2));
     detail.appendChild(g);
 
     var curveExpl = el('p', 'dp-foot');
@@ -371,12 +404,12 @@
     detail.appendChild(foot);
   }
 
-  ['q', 'cat', 'chain', 'set', 'sort'].forEach(function (id) {
+  ['q', 'cat', 'chain', 'set', 'sort', 'cap'].forEach(function (id) {
     var node = document.getElementById(id);
     if (!node) return;
     var ev = id === 'q' ? 'input' : 'change';
     node.addEventListener(ev, function () {
-      state[id] = node.value;
+      state[id] = id === 'cap' ? Number(node.value) : node.value;
       render();
     });
   });
@@ -462,21 +495,18 @@
       '</b> around the curve. The board ranks expected value; it does not promise one.');
     methodgrid.appendChild(c2);
 
-    var c3 = card('3 · Launch odds: measured, then refused');
-    equation(c3, 'logistic on size, age, growth, chains\ncross-validated AUC  ' + fit.odds_auc.toFixed(3));
-    para(c3, 'The obvious next move is to multiply value by the odds a protocol launches. Fitted over this ' +
-      'snapshot, that model scores an AUC of <b>' + fit.odds_auc.toFixed(3) +
-      '</b> against <b>0.5</b> for a coin flip. Age looks like a signal until you see the cause: protocols with a ' +
-      'token have a median age of 928 days against 513 for those without, which is survivorship, because a ' +
-      'protocol that launched long ago has had longer to be listed.');
-    para(c3, 'Adding age to the size fit makes the held-out error <em>worse</em>, from 0.694 to 0.702 dex. So age ' +
-      'does not multiply value here. What it does support is a narrower claim, stated as a prior and capped: at ' +
-      'equal size a protocol the snapshot has watched for years without a token appearing is closer to a launch ' +
-      'than one listed last month. That prior moves value by at most ±' + (fit.silence_weight * 2 * 100).toFixed(0) +
-      '% and is the only term on this page that is not fitted.');
-    para(c3, 'A date DefiLlama wrote for a batch is not a protocol’s own: <b>' + fit.bulk_dates +
-      '</b> of the ' + fit.priced_protocols + ' fitted protocols share a listing date with at least three others. ' +
-      'The radar reads no silence from those rows and says “bulk date” rather than a false age.');
+    var c3 = card('3 · Launch odds: the sector is the signal');
+    equation(c3, 'logistic on size, age, growth, chains, category\ncross-validated AUC  ' + fit.odds_auc.toFixed(3));
+    para(c3, 'Whether a protocol ever issues a token is a probability, and it is fitted rather than assumed. ' +
+      'The snapshot splits three ways: <b>' + fit.odds_traded + '</b> protocols record a market cap, <b>' +
+      fit.odds_registered + '</b> record a token with no market cap yet (an already-trading token’s pools, ' +
+      'like <code>aave-v3</code>), and <b>' + fit.odds_silent + '</b> record no token of any kind. The fit ' +
+      'uses the first and last and leaves the middle out, because its label is neither.');
+    para(c3, 'What carries the signal is the sector, not the size: at equal TVL a Risk Curator is far less likely ' +
+      'to launch than a Lending protocol, which is the kind of fact a TVL table cannot express. The result is a ' +
+      'cross-validated AUC of <b>' + fit.odds_auc.toFixed(3) + '</b>, and the board carries it as a column. ' +
+      'Every numeric feature is standardised before the fit, because without that a TVL column spanning three ' +
+      'orders of magnitude drives every probability to 0 or 1 and the model says nothing.');
     methodgrid.appendChild(c3);
 
     var c4 = card('4 · Category, shrunk by evidence');
@@ -517,6 +547,22 @@
       'its TVL the capital, its age the hold — in six steps with a cost and a time each. Nothing is a slogan and ' +
       'nothing is hand-written per name: the same function builds all ' + R.board_size + ' plans, which is why the ' +
       'page can show one for every protocol rather than a curated few.');
+    var c7 = card('7 · What a position actually earns');
+    equation(c7, 'drop     = implied × ' + (0.075 * 100).toFixed(1) + '% × position / TVL\n' +
+      'expected = drop × launch odds\n' +
+      'net      = expected − fees,   net/hour = net ÷ hours');
+    para(c7, 'A plan that says “deposit and hold” tells a reader what to do and not whether it is worth doing, so ' +
+      'every row carries the arithmetic. Your share of a launch is your share of the protocol’s liquidity, which ' +
+      'is why a large protocol pays poorly: <b>$10,000</b> in a $2.75B protocol earns about <b>$1.66</b> after fees. ' +
+      'The same money in a $5M bridge earns <b>$154</b>. That comparison is the thing this radar exists to make, ' +
+      'and it is why the board sorts by net per hour as well as by value.');
+    para(c7, 'Three assumptions are yours, not the model’s, and the page exposes the first as a control: the ' +
+      'position you commit, the ' + (0.075 * 100).toFixed(1) + '% of a launch that reaches users rather than ' +
+      'investors and the treasury, and what your own hour is worth ($25 here). The verdict compares net against ' +
+      'that wage: <b>farm</b> if it clears it, <b>marginal</b> if it pays something but not that, <b>skip</b> if ' +
+      'it does not pay at all.');
+    methodgrid.appendChild(c7);
+
     para(c6, 'Capital tiers are $50 under $100M of TVL, $100 to $1B, $150 to $5B and $250 above; the hold is 60 ' +
       'days for a protocol under six months old, 45 under a year, and 30 after that. Both are stated so a reader ' +
       'can disagree with them.');

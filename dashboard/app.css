@@ -84,8 +84,8 @@ h1 { font-size: 25px; letter-spacing: -0.02em; margin: 0; font-weight: 650; }
 .count b { color: var(--ink); font-weight: 620; }
 
 /* ---------------------------------------------------------------- layout */
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 384px; gap: 18px; align-items: start; padding-bottom: 34px; }
-@media (max-width: 1120px) { .layout { grid-template-columns: 1fr; } }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; padding-bottom: 34px; }
+@media (max-width: 1180px) { .layout { grid-template-columns: 1fr; } }
 
 .boardpane { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
 .scroller { overflow-x: auto; }
@@ -101,7 +101,10 @@ table.board tbody tr { border-bottom: 1px solid rgba(36, 48, 59, 0.6); cursor: p
 table.board tbody tr:last-child { border-bottom: 0; }
 table.board tbody tr:hover { background: var(--surface-2); }
 table.board tbody tr[aria-selected="true"] { background: rgba(79, 209, 165, 0.1); box-shadow: inset 3px 0 0 var(--accent); }
-table.board td { padding: 9px 12px; vertical-align: baseline; }
+table.board td { padding: 8px 9px; vertical-align: baseline; }
+table.board thead th { padding: 10px 9px; }
+td.name { white-space: nowrap; }
+td.cat { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
 td.rank { color: var(--dim); font: 600 12px/1 var(--mono); }
 td.name { font-weight: 560; }
 td.name .tick { color: var(--dim); font: 500 11px/1 var(--mono); margin-left: 6px; }
@@ -192,3 +195,9 @@ table.board.live tbody tr:hover { background: var(--surface-2); }
 .catrow .best .v { color: var(--accent); font: 600 12px/1 var(--mono); margin-left: 5px; }
 .catrow .bar { height: 2px; background: var(--line); border-radius: 2px; margin-top: 10px; overflow: hidden; }
 .catrow .bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+
+/* The verdict is a word, and the three words are the page's actual recommendation. */
+td.verdict { font: 600 10px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+td.verdict.v-farm { color: var(--accent); }
+td.verdict.v-marginal { color: var(--warm); }
+td.verdict.v-skip { color: var(--dim); }

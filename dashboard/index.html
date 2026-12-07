@@ -44,15 +44,29 @@
         <option value="hot">Growing over 5%</option>
         <option value="cold">Falling over 5%</option>
         <option value="silent">Long silence, no token</option>
-        <option value="cheap">Farmable under $100</option>
+        <option value="farm">Verdict: farm now</option>
+        <option value="marginal">Verdict: marginal</option>
+        <option value="skip">Verdict: skip</option>
         <option value="bulk">Bulk-dated listings</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>Plan cap</span>
+      <select id="cap">
+        <option value="1000">$1,000</option>
+        <option value="5000">$5,000</option>
+        <option value="10000" selected>$10,000</option>
+        <option value="25000">$25,000</option>
+        <option value="50000">$50,000</option>
       </select>
     </label>
     <label class="field">
       <span>Sort</span>
       <select id="sort">
         <option value="rank">Rank (implied value)</option>
-        <option value="efficiency">Value per dollar locked</option>
+        <option value="net">Net of fees</option>
+        <option value="perhour">Net per hour</option>
+        <option value="odds">Launch odds</option>
         <option value="value">Implied value</option>
         <option value="cheapest">Cheapest to farm</option>
         <option value="tvl">TVL</option>
@@ -80,8 +94,10 @@
               <th scope="col" class="num">7d</th>
               <th scope="col" class="num">Multiple</th>
               <th scope="col" class="num">Implied value</th>
-              <th scope="col" class="num">Cost to farm</th>
-              <th scope="col" class="num">Silence</th>
+              <th scope="col" class="num">Launch odds</th>
+              <th scope="col" class="num">Net of fees</th>
+              <th scope="col" class="num">Net / hour</th>
+              <th scope="col">Verdict</th>
             </tr>
           </thead>
           <tbody id="rows"></tbody>

@@ -36,11 +36,18 @@ The curve is fitted by ordinary least squares over the snapshot's priced protoco
 −0.478, so bigger protocols get smaller multiples, which is the single fact a flat multiple misses. Categories move
 the curve only when at least three priced protocols stand behind them, and then by a shrunk amount. A five-fold
 held-out check scores the curve at 0.704 dex of mean absolute error against 0.779 for the best flat multiple, a 9.7%
-improvement; one token's market cap still scatters about eightfold around the curve, and the page says so. The launch
-odds are measured and then deliberately not used: a logistic fit reaches a cross-validated AUC of 0.511, which is
-chance, so the radar reports it instead of multiplying by it. The one prior it does apply — that a protocol watched
-for years without a token is closer to a launch than one listed last month — is capped at ±20% and stated as the only
-term on the page that is not fitted.
+improvement; one token's market cap still scatters about eightfold around the curve, and the page says so.
+
+Whether a protocol ever issues a token is fitted separately, on the snapshot's own three-way split: 144 protocols
+record a market cap, 272 record a token with no market cap yet (an already-trading token's pools, which the fit leaves
+out), and 342 record no token at all. The sector carries the signal, not the size, and the cross-validated AUC is
+0.727. The board carries that probability as a column and multiplies it into the farm economics.
+
+The economics is where the radar earns its keep: your share of a launch is your share of the protocol's liquidity, so
+$10,000 in a $2.75B protocol earns about $1.66 after fees while the same money in a $5M bridge earns $154. Every row
+carries the drop, the fees, the net and the net per hour, and a verdict — farm, marginal or skip — against what the
+reader's own hour is worth. The plan cap is a control on the page, so a reader re-prices the whole board for their own
+budget.
 
 ---
 

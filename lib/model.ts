@@ -102,6 +102,9 @@ export interface ModelFit {
   cv_rmse_curve: number;
   cv_rmse_flat: number;
   odds_auc: number;
+  odds_traded: number;
+  odds_registered: number;
+  odds_silent: number;
   launch_rate: number;
   prior_launch_odds: number;
 }
@@ -189,8 +192,12 @@ export interface RadarRow {
   bulk_date: boolean;
   capital_usd: number;
   hold_days: number;
-  capital_efficiency: number;
-  hold_cost_usd: number;
+  launch_odds: number;
+  category_logodds: number;
+  farm_net_usd: number;
+  farm_net_per_hour_usd: number;
+  farm_verdict: 'farm' | 'marginal' | 'skip';
+  farm_drop_usd: number;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value. */
@@ -271,6 +278,329 @@ const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 /** Whether a protocol is one the board may rank: pre-token, not an exchange, not a versioned pool. */
 export function isRankable(p: SnapshotProtocol): boolean {
   return isPreToken(p) && p.category !== 'CEX' && !VERSIONED.test(p.name);
+}
+
+/**
+ * The launch-odds model: the probability that a protocol which records no token ever issues one. This is the
+ * one part of the page whose job is a probability rather than a value, and it is fitted on the snapshot's
+ * own partition instead of assumed:
+ *
+ *   traded        a market cap is recorded          -> 144 protocols, the positive class
+ *   registered    a token and no market cap yet     -> 272 protocols, a token exists but is not priced
+ *   nothing       no token of any kind              -> 342 protocols, the negative class's candidate
+ *
+ * The split matters. 272 protocols carry a symbol without a market cap: `aave-v3`, `aero-basic` and their
+ * like are an already-trading token's pools, so they are neither a launch waiting to happen nor a hazard,
+ * and the fit uses only the 144 traded and the 342 silent ones. Category carries the signal: a protocol's
+ * sector says more about whether it will have a token than its size or age does, because every Risk Curator
+ * and almost no Payment protocol is a candidate. The fit is kept honest with the same five-fold split the
+ * value curve uses, and the page prints the AUC it reaches, not a flattering one.
+ */
+export interface OddsModel {
+  /** The logistic weights, by feature name and in the units the page states. */
+  weights: Record<string, number>;
+  intercept: number;
+  categories: string[];
+  /** The mean and standard deviation each numeric feature was standardised by, so the page can undo it. */
+  scale: Record<string, { mean: number; sd: number }>;
+  /** Cross-validated AUC of the fit: the page quotes this, whatever it is. */
+  auc: number;
+  /** How many protocols of each state the snapshot holds. */
+  traded: number;
+  registered: number;
+  silent: number;
+}
+
+/** The feature names, in the order the weights array carries them: the page's table reads this order. */
+const ODDS_FEATURES = ['log10 TVL', 'log1p age', '7-day growth', 'log1p chains'] as const;
+
+/** One protocol's odds of issuing a token, and the inputs it was computed from. */
+export interface Odds {
+  /** 0..1. */
+  probability: number;
+  /** The category term alone, in log-odds: how much the sector moved this row. */
+  category_logodds: number;
+}
+
+/**
+ * Fit the launch-odds model. The negative class is the protocols with no token of any kind and the positive
+ * class the ones with a market cap; the 272 registered-but-unpriced protocols are left out of the fit
+ * because their label is neither, and the page says so where it reports the counts.
+ */
+export function fitOdds(snapshot: Snapshot, curve: SizeCurve): OddsModel {
+  const traded: SnapshotProtocol[] = [];
+  const silent: SnapshotProtocol[] = [];
+  let registered = 0;
+  for (const p of snapshot.protocols) {
+    if (p.tvl_usd <= 0) continue;
+    if (p.mcap_usd !== null) traded.push(p);
+    else if (p.symbol === null && p.gecko_id === null) silent.push(p);
+    else registered += 1;
+  }
+  // Categories with enough protocols in the fitted set to say anything at all.
+  const counts = new Map<string, number>();
+  for (const p of [...traded, ...silent]) {
+    const key = p.category ?? 'Uncategorised';
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const categories: string[] = [];
+  for (const [key, n] of counts) if (n >= 6) categories.push(key);
+  categories.sort();
+
+  const rows = [...traded, ...silent];
+  const y = rows.map((p) => (p.mcap_usd !== null ? 1 : 0));
+  const raw = rows.map((p) => oddsFeatures(p, snapshot.as_of, categories));
+
+  // Standardise the numeric columns. Without this the fit is meaningless: log10 TVL spans 6.7 to 10.4 while
+  // a category dummy spans 0 to 1, so the raw-unit coefficient on TVL is driven to a huge number by the
+  // scale of the column rather than by its information, and every probability saturates to 0 or 1.
+  const scale: Record<string, { mean: number; sd: number }> = {};
+  const colMean: number[] = [];
+  const colSd: number[] = [];
+  for (let d = 0; d < ODDS_FEATURES.length; d++) {
+    let sum = 0;
+    for (const r of raw) sum += r[d]!;
+    const mean = sum / raw.length;
+    let vsum = 0;
+    for (const r of raw) vsum += (r[d]! - mean) ** 2;
+    const sd = Math.sqrt(vsum / raw.length) || 1;
+    colMean.push(mean);
+    colSd.push(sd);
+    scale[ODDS_FEATURES[d]!] = { mean: round4(mean), sd: round4(sd) };
+  }
+  const X = raw.map((r) => {
+    const out: number[] = [];
+    for (let d = 0; d < ODDS_FEATURES.length; d++) out.push((r[d]! - colMean[d]!) / colSd[d]!);
+    for (let c = 0; c < categories.length; c++) out.push(r[ODDS_FEATURES.length + c]!);
+    return out;
+  });
+
+  const dim = ODDS_FEATURES.length + 1 + categories.length;
+  // The intercept sits in the last slot. Fewer iterations and a lighter ridge than an unstandardised fit
+  // needs, because standardisation is what makes the problem well conditioned.
+  const lam = 1.0;
+  const solve = (idx: number[]): number[] => {
+    const w = new Array<number>(dim).fill(0);
+    for (let it = 0; it < 900; it++) {
+      const grad = new Array<number>(dim).fill(0);
+      for (const i of idx) {
+        let z = w[dim - 1]!;
+        for (let d = 0; d < dim - 1; d++) z += w[d]! * X[i]![d]!;
+        const pz = 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
+        const e = pz - y[i]!;
+        for (let d = 0; d < dim - 1; d++) grad[d]! += e * X[i]![d]!;
+        grad[dim - 1]! += e;
+      }
+      for (let d = 0; d < dim; d++) {
+        const pen = d === dim - 1 ? 0 : lam * w[d]!;
+        w[d]! -= (0.6 * (grad[d]! + pen)) / idx.length;
+      }
+    }
+    return w;
+  };
+
+  const all = rows.map((_, i) => i);
+  const w = solve(all);
+
+  // Five-fold cross-validation of the same fit, for the AUC the page prints.
+  const fold = 5;
+  const scores = new Array<number>(rows.length).fill(0);
+  for (let k = 0; k < fold; k++) {
+    const tr: number[] = [];
+    const te: number[] = [];
+    for (let i = 0; i < rows.length; i++) (i % fold === k ? te : tr).push(i);
+    if (tr.length < dim * 2) continue;
+    const wk = solve(tr);
+    for (const i of te) {
+      let z = wk[dim - 1]!;
+      for (let d = 0; d < dim - 1; d++) z += wk[d]! * X[i]![d]!;
+      scores[i] = z;
+    }
+  }
+
+  // Report each coefficient in the units the page states: per standard deviation for the numeric features,
+  // so a reader can compare the terms, and per category as a plain dummy.
+  const weights: Record<string, number> = {};
+  for (let d = 0; d < ODDS_FEATURES.length; d++) weights[ODDS_FEATURES[d]!] = round4(w[d]!);
+  for (let c = 0; c < categories.length; c++) weights[`category: ${categories[c]}`] = round4(w[ODDS_FEATURES.length + c]!);
+
+  return {
+    weights,
+    intercept: round4(w[dim - 1]!),
+    categories,
+    scale,
+    auc: rankAuc(scores, y),
+    traded: traded.length,
+    registered,
+    silent: silent.length,
+  };
+}
+
+/** The numeric features one protocol contributes, in ODDS_FEATURES order. */
+function oddsFeatures(p: SnapshotProtocol, asOf: string, categories: string[]): number[] {
+  const a = ageDays(asOf, p.listed_at);
+  const out = [log10(Math.max(p.tvl_usd, 1)), Math.log1p(a ?? 365), (p.change_7d ?? 0) / 100, Math.log1p(p.chains.length)];
+  const cat = p.category ?? 'Uncategorised';
+  for (const c of categories) out.push(c === cat ? 1 : 0);
+  return out;
+}
+
+/** The probability a protocol issues a token, under the fitted odds model. */
+export function launchOdds(p: SnapshotProtocol, asOf: string, model: OddsModel): Odds {
+  const f = oddsFeatures(p, asOf, model.categories);
+  let z = model.intercept;
+  let catLogodds = 0;
+  for (let d = 0; d < ODDS_FEATURES.length; d++) {
+    const name = ODDS_FEATURES[d]!;
+    const sc = model.scale[name];
+    const standardised = sc === undefined ? f[d]! : (f[d]! - sc.mean) / (sc.sd || 1);
+    z += (model.weights[name] ?? 0) * standardised;
+  }
+  for (let c = 0; c < model.categories.length; c++) {
+    const term = (model.weights[`category: ${model.categories[c]}`] ?? 0) * f[ODDS_FEATURES.length + c]!;
+    catLogodds += term;
+  }
+  z += catLogodds;
+  return { probability: 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z)))), category_logodds: round4(catLogodds) };
+}
+
+/** Rank AUC of the cross-validated scores against the labels: 0.5 is chance. */
+function rankAuc(scores: number[], labels: number[]): number {
+  const pairs = scores.map((s, i) => ({ s, y: labels[i]! }));
+  pairs.sort((a, b) => a.s - b.s);
+  const n = pairs.length;
+  const ranks = new Array<number>(n).fill(0);
+  let i = 0;
+  while (i < n) {
+    let j = i;
+    while (j + 1 < n && pairs[j + 1]!.s === pairs[i]!.s) j++;
+    const avg = (i + j) / 2 + 1;
+    for (let k = i; k <= j; k++) ranks[k] = avg;
+    i = j + 1;
+  }
+  let rankSum = 0;
+  let nPos = 0;
+  for (let k = 0; k < n; k++) {
+    if (pairs[k]!.y === 1) {
+      rankSum += ranks[k]!;
+      nPos += 1;
+    }
+  }
+  const nNeg = n - nPos;
+  if (nPos === 0 || nNeg === 0) return 0.5;
+  return Math.max(0, Math.min(1, (rankSum - (nPos * (nPos + 1)) / 2) / (nPos * nNeg)));
+}
+
+/**
+ * The farm economics of one protocol: what a reader's position would return, in dollars, and why.
+ *
+ * A farm plan that says "deposit $100 and hold 30 days" tells a reader what to do and not whether it is worth
+ * doing. The figures below answer the second question with arithmetic the page can show:
+ *
+ *   position      = the capital the plan commits, from that protocol's own TVL tier
+ *   share         = position / (TVL + position)       the fraction of the protocol's liquidity you become
+ *   pool          = implied_value x drop_share        the slice of the launch this protocol is expected to
+ *                                                     distribute to its users
+ *   drop          = pool x share                      what your position's share of it comes to
+ *   expected      = drop x launch_odds                weighted by the fitted probability of a launch at all
+ *   fees          = every transaction the plan costs, at the chain's typical price plus the plan's gas
+ *   net           = expected - fees
+ *   net_per_hour  = net / the hours the plan asks for
+ *
+ * Every constant here is stated on the page rather than buried: the drop share (what fraction of a launch goes
+ * to users rather than to investors and the treasury) is an assumption the reader can move, the gas price is
+ * a per-chain estimate, and the hourly rate the reader's own time is worth. Nothing is a protocol specific
+ * fact, because the snapshot does not carry one.
+ */
+export interface FarmEconomics {
+  position_usd: number;
+  share_of_tvl: number;
+  drop_pool_usd: number;
+  drop_usd: number;
+  expected_usd: number;
+  fees_usd: number;
+  net_usd: number;
+  hours: number;
+  net_per_hour_usd: number;
+  /** The model's own call: farm it now, it is marginal, or skip it. */
+  verdict: 'farm' | 'marginal' | 'skip';
+}
+
+/** The economic assumptions, as the page states them and a reader can move. */
+export interface FarmAssumptions {
+  /** The share of a launch's value that reaches users, rather than investors and the treasury. */
+  drop_share: number;
+  /**
+   * The position a reader commits, in dollars. This is the assumption that decides the whole table: a
+   * position's share of a launch is its share of the protocol's liquidity, so a $150 position in a
+   * billion-dollar protocol earns a few cents and every row reads "skip". The default is set where a
+   * serious farm position sits, and the page exposes it as a slider with the arithmetic restated for
+   * whatever the reader picks, so the number is the reader's choice and not a buried constant.
+   */
+  plan_cap_usd: number;
+  /** What the reader's own hour is worth, for the net-per-hour column. */
+  hourly_usd: number;
+  /** Typical swap or deposit fee per transaction, by the chain the position sits on. */
+  gas_usd: Record<string, number>;
+  /** The default gas price for a chain the table does not name. */
+  gas_default_usd: number;
+}
+
+export const FARM_ASSUMPTIONS: FarmAssumptions = {
+  drop_share: 0.075,
+  plan_cap_usd: 10_000,
+  hourly_usd: 25,
+  gas_usd: { Ethereum: 0.6, Solana: 0.25, Base: 0.03, Arbitrum: 0.05, Optimism: 0.05, Polygon: 0.02, BSC: 0.15, Avalanche: 0.1, Tron: 0.4 },
+  gas_default_usd: 0.1,
+};
+
+/** The hours a plan of this shape asks for: setup, the weekly actions over the hold, the claim and the log. */
+function planHours(holdDays: number): number {
+  return 0.75 + (holdDays / 7) * (10 / 60) + 0.35;
+}
+
+/**
+ * The farm economics of one row. The transaction count is the plan's own: one setup transaction, one
+ * qualifying action a week over the hold, one claim, and the exit.
+ */
+export function farmEconomics(
+  protocol: SnapshotProtocol,
+  implied: number,
+  odds: Odds,
+  holdDays: number,
+  assumptions: FarmAssumptions = FARM_ASSUMPTIONS,
+): FarmEconomics {
+  // A position is the reader's plan cap, except in a protocol so small that the cap would be a large share of
+  // it: a $10k position in a $6M protocol would be a fifth of its liquidity, which moves the price, so the
+  // position is held to a tenth of TVL there.
+  const position = Math.min(assumptions.plan_cap_usd, Math.max(250, protocol.tvl_usd * 0.1));
+  const share = position / (Math.max(protocol.tvl_usd, 1) + position);
+  const pool = implied * assumptions.drop_share;
+  const drop = pool * share;
+  const expected = drop * odds.probability;
+  const chain = protocol.chains[0] ?? '';
+  const gas = assumptions.gas_usd[chain] ?? assumptions.gas_default_usd;
+  const actions = 1 + Math.max(1, Math.round(holdDays / 7)) + 1 + 1;
+  const fees = round4(gas * actions);
+  const net = round4(expected - fees);
+  const hours = planHours(holdDays);
+  const netPerHour = round4(net / hours);
+  // The verdict compares the net against what the reader's own hours are worth: a plan that pays less than
+  // that is not worth doing at any size, and one that pays between nothing and that is marginal.
+  const wage = assumptions.hourly_usd * hours;
+  const verdict: FarmEconomics['verdict'] = net <= 0 ? 'skip' : net < wage ? 'marginal' : 'farm';
+  return {
+    position_usd: position,
+    share_of_tvl: round4(share),
+    drop_pool_usd: Math.round(pool),
+    drop_usd: Math.round(drop),
+    expected_usd: Math.round(expected),
+    fees_usd: fees,
+    net_usd: net,
+    hours: round4(hours),
+    net_per_hour_usd: netPerHour,
+    verdict,
+  };
 }
 
 /** A priced protocol: the observations the size curve is fitted on. */
@@ -466,63 +796,6 @@ export function impliedValue(
   };
 }
 
-/**
- * A logistic model of "this protocol records a token", with its cross-validated AUC. Reported on the page
- * as evidence of what the snapshot can and cannot support: an AUC near 0.5 says the snapshot does not tell
- * a launch from a non-launch, and the radar then declines to multiply a value by a factor it cannot
- * defend. The fit is kept because the number matters, not because the board uses it.
- */
-function fitLaunchOdds(snapshot: Snapshot): { auc: number } {
-  const rows = snapshot.protocols.filter((p) => p.tvl_usd > 0);
-  if (rows.length < 20) return { auc: 0.5 };
-  const features = (p: SnapshotProtocol): number[] => {
-    const a = ageDays(snapshot.as_of, p.listed_at);
-    return [1, log10(Math.max(p.tvl_usd, 1)), Math.log1p(a ?? 365), (p.change_7d ?? 0) / 100, Math.log1p(p.chains.length)];
-  };
-  const X = rows.map(features);
-  const y = rows.map((p) => (hasAnyToken(p) ? 1 : 0));
-  const dim = X[0]!.length;
-  const train = (idx: number[]): number[] => {
-    const w = new Array<number>(dim).fill(0);
-    for (let it = 0; it < 300; it++) {
-      const grad = new Array<number>(dim).fill(0);
-      for (const i of idx) {
-        let z = 0;
-        for (let d = 0; d < dim; d++) z += w[d]! * X[i]![d]!;
-        const pz = 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
-        const e = pz - y[i]!;
-        for (let d = 0; d < dim; d++) grad[d]! += e * X[i]![d]!;
-      }
-      for (let d = 0; d < dim; d++) w[d]! -= (0.5 * (grad[d]! + w[d]!)) / idx.length;
-    }
-    return w;
-  };
-  const fold = 5;
-  const scores = new Array<number>(rows.length).fill(0);
-  for (let k = 0; k < fold; k++) {
-    const tr: number[] = [];
-    for (let i = 0; i < rows.length; i++) if (i % fold !== k) tr.push(i);
-    if (tr.length < dim * 2) continue;
-    const w = train(tr);
-    for (let i = 0; i < rows.length; i++) {
-      if (i % fold !== k) continue;
-      let z = 0;
-      for (let d = 0; d < dim; d++) z += w[d]! * X[i]![d]!;
-      scores[i] = z;
-    }
-  }
-  // Rank AUC over the cross-validated scores.
-  const pairs = scores.map((s, i) => ({ s, y: y[i]! }));
-  pairs.sort((a, b) => a.s - b.s);
-  let rankSum = 0;
-  for (let i = 0; i < pairs.length; i++) if (pairs[i]!.y === 1) rankSum += i + 1;
-  const nPos = pairs.filter((p) => p.y === 1).length;
-  const nNeg = pairs.length - nPos;
-  if (nPos === 0 || nNeg === 0) return { auc: 0.5 };
-  const auc = (rankSum - (nPos * (nPos + 1)) / 2) / (nPos * nNeg);
-  return { auc: Math.max(0, Math.min(1, auc)) };
-}
-
 /** The function that builds every board row, so a second caller cannot refit and disagree. */
 export type BoardContext = ReturnType<typeof buildBoard>;
 
@@ -532,6 +805,7 @@ export interface Fitted {
   categories: CategoryFit[];
   model: ModelConstants;
   fit: ModelFit;
+  odds: OddsModel;
 }
 
 /** Fit the model once, returning everything a board and a page need. */
@@ -574,7 +848,7 @@ export function fitModel(snapshot: Snapshot): Fitted {
     }
   }
   const denom = Math.max(1, seen);
-  const odds = fitLaunchOdds(snapshot);
+  const oddsModel = fitOdds(snapshot, curve);
   const withToken = snapshot.protocols.filter(hasAnyToken).length;
 
   const fit: ModelFit = {
@@ -592,16 +866,19 @@ export function fitModel(snapshot: Snapshot): Fitted {
     cv_mae_flat: maeFlat / denom,
     cv_rmse_curve: Math.sqrt(rmseCurve / denom),
     cv_rmse_flat: Math.sqrt(rmseFlat / denom),
-    odds_auc: odds.auc,
+    odds_auc: oddsModel.auc,
+    odds_traded: oddsModel.traded,
+    odds_registered: oddsModel.registered,
+    odds_silent: oddsModel.silent,
     launch_rate: withToken / Math.max(1, snapshot.protocols.length),
     prior_launch_odds: model.prior_launch_odds,
   };
-  return { curve, categories, model, fit };
+  return { curve, categories, model, fit, odds: oddsModel };
 }
 
 /** The protocols the board ranks: every watchlist slug, then the early radar, ranked by implied value. */
 export function buildBoard(snapshot: Snapshot, fitted?: Fitted): BoardRow[] {
-  const { curve, categories, model } = fitted ?? fitModel(snapshot);
+  const { curve, categories, model, odds: oddsModel } = fitted ?? fitModel(snapshot);
   const categoryAdj = new Map<string, number>(categories.map((c) => [c.category, c.adj_dex]));
   const dates = listingDateCounts(snapshot.protocols);
   const index = bySlug(snapshot.protocols);
@@ -620,12 +897,14 @@ export function buildBoard(snapshot: Snapshot, fitted?: Fitted): BoardRow[] {
     .slice(0, EARLY_ROWS);
   for (const p of early) chosen.set(p.slug, p);
 
-  const scored = [...chosen.values()].map((p) => ({
-    p,
-    s: impliedValue(p, snapshot.as_of, curve, categoryAdj, model, dates),
-  }));
+  const scored = [...chosen.values()].map((p) => {
+    const s = impliedValue(p, snapshot.as_of, curve, categoryAdj, model, dates);
+    const odds = launchOdds(p, snapshot.as_of, oddsModel);
+    const econ = farmEconomics(p, s.implied, odds, holdDaysFor(s.age));
+    return { p, s, odds, econ };
+  });
   scored.sort((a, b) => b.s.implied - a.s.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
-  return scored.map(({ p, s }, i) => ({
+  return scored.map(({ p, s, odds, econ }, i) => ({
     rank: i + 1,
     slug: p.slug,
     name: p.name,
@@ -652,6 +931,9 @@ export function buildBoard(snapshot: Snapshot, fitted?: Fitted): BoardRow[] {
       pressure: s.pressure.score,
       pressure_label: s.pressure.label,
       bulk_date: s.pressure.bulk_date,
+      launch_odds: round4(odds.probability),
+      category_logodds: odds.category_logodds,
+      farm: econ,
     },
     farm_steps: farmSteps(p, s.age).map(stepText),
   }));
@@ -871,11 +1153,12 @@ export function radarRow(row: BoardRow): RadarRow {
     bulk_date: row.model.bulk_date,
     capital_usd: capital,
     hold_days: hold,
-    // Dollars of expected protocol value per dollar a position must lock, at the model's own multiple.
-    // A reader's own airdrop share is not in the snapshot, so this is a protocol-level figure and the
-    // page says exactly that rather than inventing a share.
-    capital_efficiency: round4(row.model.ev_multiple),
-    hold_cost_usd: round4(capital * 0.05 * (hold / 365) + (hold / 7) * 2),
+    launch_odds: row.model.launch_odds,
+    category_logodds: row.model.category_logodds,
+    farm_net_usd: row.model.farm.net_usd,
+    farm_net_per_hour_usd: row.model.farm.net_per_hour_usd,
+    farm_verdict: row.model.farm.verdict,
+    farm_drop_usd: row.model.farm.drop_usd,
   };
 }
 
