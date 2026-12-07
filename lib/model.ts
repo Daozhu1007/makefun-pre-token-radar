@@ -354,11 +354,20 @@ function sizeCurveDex(tvl: number, curve: SizeCurve): number {
 }
 
 /**
- * Per-category adjustments to the pooled curve, shrunk toward zero by how little data a category has:
- * adj = mean(residual) x n / (n + SHRINK). A category with four protocols moves the multiple by a
- * fraction of what its mean residual claims; one with forty moves it nearly all the way.
+ * Per-category adjustments to the pooled curve. A category is only allowed to move the curve once enough
+ * priced protocols stand behind it, and the move is shrunk by count on top of that:
+ *
+ *   adj_dex = 0                                            when n < MIN_CATEGORY_N
+ *           = mean(residual) x (n - MIN_CATEGORY_N) / (n - MIN_CATEGORY_N + SHRINK)   otherwise
+ *
+ * The floor is the part that matters. Without it a category fitted on a single protocol would claim a
+ * coefficient from one observation: "Chain" has exactly one priced protocol in this snapshot, and a +0.12
+ * dex adjustment for a whole category would be one protocol's house price, not a category's. Under the
+ * floor such a category is priced on the pooled curve and the page says how much data stands behind each
+ * coefficient, so a reader can see which categories are claims and which are guesses.
  */
-const SHRINK = 6;
+const SHRINK = 8;
+const MIN_CATEGORY_N = 3;
 
 function fitCategories(priced: Priced[], curve: SizeCurve): CategoryFit[] {
   const groups = new Map<string, { resids: number[]; protocols: SnapshotProtocol[] }>();
@@ -376,9 +385,10 @@ function fitCategories(priced: Priced[], curve: SizeCurve): CategoryFit[] {
   for (const [category, g] of groups) {
     const n = g.resids.length;
     const mean = g.resids.reduce((a, b) => a + b, 0) / n;
-    const adj_dex = (mean * n) / (n + SHRINK);
     let ss = 0;
     for (const r of g.resids) ss += (r - mean) ** 2;
+    const enough = n - MIN_CATEGORY_N;
+    const adj_dex = enough <= 0 ? 0 : (mean * enough) / (enough + SHRINK);
     out.push({ category, adj_dex, adj: 10 ** adj_dex, n, residual_dex: n > 1 ? Math.sqrt(ss / n) : 0 });
   }
   out.sort((a, b) => b.n - a.n || (a.category < b.category ? -1 : 1));

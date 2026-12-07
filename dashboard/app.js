@@ -492,9 +492,12 @@
     });
     t.appendChild(tb);
     c4.appendChild(t);
-    para(c4, 'A category’s adjustment is its mean residual against the pooled curve, shrunk toward zero by count ' +
-      '(× n/(n+6)): a category with four protocols moves the multiple a fraction of what its mean claims, one ' +
-      'with fifteen moves most of it. The table lists the eight with the most evidence.');
+    var active = fit.categories.filter(function (x) { return x.adj_dex !== 0; }).length;
+    para(c4, 'A category only moves the curve once at least three priced protocols stand behind it, and then by a ' +
+      'shrunk amount (× (n−3)/(n−3+8)): four protocols move it a little, fifteen move it most of the way. Of the ' +
+      '<b>' + fit.categories.length + '</b> categories in the snapshot only <b>' + active +
+      '</b> clear that floor; the rest are priced on the pooled curve rather than on one protocol’s house price. ' +
+      'The table lists the eight with the most evidence.');
     methodgrid.appendChild(c4);
 
     var c5 = card('5 · What the board covers');
