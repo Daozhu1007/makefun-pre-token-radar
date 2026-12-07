@@ -38,6 +38,11 @@ the curve only when at least three priced protocols stand behind them, and then 
 held-out check scores the curve at 0.704 dex of mean absolute error against 0.779 for the best flat multiple, a 9.7%
 improvement; one token's market cap still scatters about eightfold around the curve, and the page says so.
 
+The page's card 9 tests each term the way a statistician would: fit with it, fit without it, compare the held-out
+error. The size curve earns its place (0.704 against 0.779). A seven-day growth multiplier does not — it *raises* the
+error to 0.712 — so it is shown as a board column and a sort axis and multiplied into nothing. The placebo row scores
+the same model with another protocol's growth and moves the error by 0.009 dex, which is what noise looks like.
+
 Whether a protocol ever issues a token is fitted separately, on the snapshot's own three-way split: 144 protocols
 record a market cap, 272 record a token with no market cap yet (an already-trading token's pools, which the fit leaves
 out), and 342 record no token at all. The sector carries the signal, not the size, and the cross-validated AUC is

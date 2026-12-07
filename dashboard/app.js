@@ -490,13 +490,14 @@
   if (methodgrid) {
     var c1 = card('1 · The value model');
     equation(c1, 'implied = TVL × 10^(' + curve.slope.toFixed(3) + '·log₁₀TVL + ' +
-      curve.intercept.toFixed(3) + ' + category) × growth × liquidity × 0.5');
+      curve.intercept.toFixed(3) + ' + category) × liquidity × silence × 0.5');
     para(c1, 'Every term is fitted on the snapshot itself. <code>' + curve.n +
       '</code> protocols in it carry both a TVL and a market cap, so the market’s own multiple of TVL is measured, ' +
       'not assumed. The exponent <b>' + curve.slope.toFixed(3) + '</b> is below 1: bigger protocols get a smaller ' +
       'multiple, which is the single fact a flat multiple misses. No protocol name is special-cased anywhere.');
     para(c1, 'The 0.5 is the one term that is a stated prior, not a fit: an even chance a protocol that records no ' +
-      'token ever issues one. The cards below say why it is not fitted.');
+      'token ever issues one. A seven-day growth multiplier sits outside the formula entirely, because card 9 shows ' +
+      'the held-out test rejecting it.');
     methodgrid.appendChild(c1);
 
     var c2 = card('2 · Held-out, not in-sample');
@@ -582,6 +583,35 @@
 
     // A page that states numbers should check them. This card is generated from data.js, so it fails
     // visibly if a later change breaks the board's own invariants.
+    // The ablation table is the strongest evidence on the page: it says which terms earned their place and
+    // which were thrown out, with the held-out numbers beside each verdict.
+    var c9 = card('9 · Which terms earned their place');
+    if (fit.ablation && fit.ablation.length) {
+      var at = el('table');
+      at.innerHTML = '<thead><tr><th>Term</th><th>Held-out</th><th>Verdict</th></tr></thead>';
+      var ab = el('tbody');
+      var mean = function (x) { return x.toFixed(3); };
+      fit.ablation.forEach(function (a) {
+        var tr = el('tr');
+        tr.appendChild(el('td', null, a.term));
+        tr.appendChild(el('td', null, mean(a.rmse_with)));
+        var td = el('td', null, a.verdict);
+        td.style.color = a.verdict === 'kept' ? 'var(--accent)' : a.verdict === 'rejected' ? 'var(--bad)' : 'var(--dim)';
+        tr.appendChild(td);
+        ab.appendChild(tr);
+      });
+      at.appendChild(ab);
+      c9.appendChild(at);
+      var rejected = fit.ablation.filter(function (a) { return a.verdict === 'rejected'; });
+      para(c9, 'Each row is the five-fold held-out error with that term added to the model above it. The size curve ' +
+        'earns its place. A seven-day growth multiplier does not: it <b>raises</b> the error, so it is measured, ' +
+        'shown as a board column and a sort axis, and multiplied into nothing. The placebo row scores the same ' +
+        'model with <em>another protocol’s</em> growth, which carries no information about the row: it moves ' +
+        'the error by ' + (fit.ablation[3].rmse_with - fit.ablation[1].rmse_with).toFixed(3) + ' dex, which is what ' +
+        'noise looks like. A model whose real term did no better than its placebo would be fitting nothing.');
+    }
+    methodgrid.appendChild(c9);
+
     var c8 = card('8 · The page checks itself');
     var rowsInOrder = rows.every(function (x, i) { return i === 0 || rows[i - 1].implied_value_usd >= x.implied_value_usd; });
     var ranksOk = rows.every(function (x, i) { return x.rank === i + 1; });

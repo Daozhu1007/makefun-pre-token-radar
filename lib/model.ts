@@ -98,6 +98,7 @@ export interface ModelFit {
   silence_pivot: number;
   bulk_dates: number;
   quantiles: CurveQuantiles;
+  ablation: Ablation[];
   cv_mae_curve: number;
   cv_mae_flat: number;
   cv_rmse_curve: number;
@@ -857,9 +858,11 @@ export function impliedValue(
   const pressure = launchPressure(protocol, asOf, dates);
   const sDex = sizeCurveDex(protocol.tvl_usd, curve);
   const cDex = categoryAdj.get(protocol.category ?? 'Uncategorised') ?? 0;
-  const rawGrowth = finite(protocol.change_7d, 0);
-  const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
-  const growthMultiplier = 1 + (growthPct / 100) * model.growth_weight;
+  // The ablation above shows a growth multiplier makes held-out error WORSE (0.712 against 0.704), so it is
+  // not in the value. It stays on the row, on the board as a column and as a sort axis, because a reader
+  // deciding what to farm cares about a protocol's trend; it just does not move the price. Carrying it at
+  // 1.00 is the honest state: measured, reported, and not used.
+  const growthMultiplier = 1;
   const liquidity = liquidityMultiplier(protocol.chains.length, model.liquidity_weight);
   // The silence prior: a protocol watched for years with no token is more likely to be near a launch
   // than one listed last month, at equal size and growth. Stated as a prior, bounded, and never fitted.
@@ -886,6 +889,7 @@ export type BoardContext = ReturnType<typeof buildBoard>;
 export interface Fitted {
   curve: SizeCurve;
   quantiles: CurveQuantiles;
+  ablation: Ablation[];
   categories: CategoryFit[];
   model: ModelConstants;
   fit: ModelFit;
@@ -948,6 +952,7 @@ export function fitModel(snapshot: Snapshot): Fitted {
     silence_pivot: model.silence_pivot,
     bulk_dates: bulkDateCount(snapshot.protocols),
     quantiles,
+    ablation: buildAblation(priced, snapshot),
     cv_mae_curve: maeCurve / denom,
     cv_mae_flat: maeFlat / denom,
     cv_rmse_curve: Math.sqrt(rmseCurve / denom),
@@ -962,6 +967,159 @@ export function fitModel(snapshot: Snapshot): Fitted {
     prior_launch_odds: model.prior_launch_odds,
   };
   return { curve, quantiles, categories, model, fit, odds: oddsModel };
+}
+
+/**
+ * One term's contribution to the value model, measured rather than asserted.
+ *
+ * The page's first card says every term is fitted. A reader is right to ask which terms actually earn their
+ * place, so each one is tested the way a statistician would test it: fit the curve with the term, fit it
+ * without, and compare the held-out error. A term that does not improve held-out error is marked "not kept"
+ * even though the final model may still carry it for a stated reason, and a term that would only look good
+ * in-sample is marked "rejected".
+ *
+ * The placebo row is the control: "another protocol's growth" replaces this protocol's growth with its
+ * neighbour's. It carries no information about this protocol, so any apparent improvement from it is noise,
+ * and a model whose real terms do not beat the placebo is not measuring anything.
+ */
+export interface Ablation {
+  term: string;
+  /** Held-out mean log10 error with the term added to the baseline. */
+  rmse_with: number;
+  /** The same without it. */
+  rmse_without: number;
+  /** What the held-out comparison says. */
+  verdict: 'kept' | 'not kept' | 'rejected';
+  /** One line saying what the numbers were. */
+  note: string;
+}
+
+/**
+ * Build the ablation table. The baseline is the flat median multiple; each row adds one term to it and
+ * reports the five-fold held-out error, so the rows are comparable to each other and to the card's headline
+ * comparison. A term is "kept" when it lowers the error, "not kept" when it leaves it flat, and "rejected"
+ * when it makes it worse.
+ */
+function buildAblation(priced: Priced[], snapshot: Snapshot): Ablation[] {
+  const fold = 5;
+  const growthOf = new Map<SnapshotProtocol, number>();
+  for (const r of priced) growthOf.set(r.p, r.p.change_7d ?? 0);
+
+  /**
+   * The held-out error of one model form. `form` receives the training fold and returns a predictor that is
+   * applied to the test fold, so nothing from the test fold touches the fit. Getting this wrong is the classic
+   * way an ablation table lies: a predictor fitted on all the data and scored on all the data reports the same
+   * number for every row.
+   */
+  const heldOut = (form: (train: Priced[]) => (r: Priced) => number): number => {
+    let sum = 0;
+    let n = 0;
+    for (let k = 0; k < fold; k++) {
+      const train = priced.filter((_, i) => i % fold !== k);
+      const test = priced.filter((_, i) => i % fold === k);
+      if (train.length < 6 || test.length === 0) continue;
+      const predict = form(train);
+      for (const r of test) {
+        sum += Math.abs(predict(r) - r.lratio);
+        n += 1;
+      }
+    }
+    return n === 0 ? 0 : sum / n;
+  };
+
+  const flatForm = (train: Priced[]) => {
+    const flat = median(train.map((r) => r.lratio));
+    return () => flat;
+  };
+  const curveForm = (train: Priced[]) => {
+    const fit = ols(train.map((r) => r.ltvl), train.map((r) => r.lratio));
+    return (r: Priced) => fit.intercept + fit.slope * r.ltvl;
+  };
+  // The curve plus a growth term, with the growth slope fitted on the training fold's residuals.
+  const growthForm = (train: Priced[]) => {
+    const fit = ols(train.map((r) => r.ltvl), train.map((r) => r.lratio));
+    const gv: number[] = [];
+    const rv: number[] = [];
+    for (const t of train) {
+      gv.push(growthOf.get(t.p) ?? 0);
+      rv.push(t.lratio - (fit.intercept + fit.slope * t.ltvl));
+    }
+    const gm = gv.reduce((a, b) => a + b, 0) / Math.max(1, gv.length);
+    const rm = rv.reduce((a, b) => a + b, 0) / Math.max(1, rv.length);
+    let num = 0;
+    let den = 0;
+    for (let i = 0; i < gv.length; i++) {
+      num += (gv[i]! - gm) * (rv[i]! - rm);
+      den += (gv[i]! - gm) ** 2;
+    }
+    const slope = den === 0 ? 0 : num / den;
+    return (r: Priced) => fit.intercept + fit.slope * r.ltvl + slope * ((growthOf.get(r.p) ?? 0) - gm);
+  };
+  // The placebo: the same form, but each protocol is scored with the growth of the next one in the list.
+  const placeboForm = (train: Priced[]) => {
+    const fit = ols(train.map((r) => r.ltvl), train.map((r) => r.lratio));
+    const bySlug = new Map<string, number>();
+    for (let i = 0; i < priced.length; i++) bySlug.set(priced[i]!.p.slug, priced[(i + 1) % priced.length]!.p.change_7d ?? 0);
+    const gv: number[] = [];
+    const rv: number[] = [];
+    for (const t of train) {
+      gv.push(bySlug.get(t.p.slug) ?? 0);
+      rv.push(t.lratio - (fit.intercept + fit.slope * t.ltvl));
+    }
+    const gm = gv.reduce((a, b) => a + b, 0) / Math.max(1, gv.length);
+    const rm = rv.reduce((a, b) => a + b, 0) / Math.max(1, rv.length);
+    let num = 0;
+    let den = 0;
+    for (let i = 0; i < gv.length; i++) {
+      num += (gv[i]! - gm) * (rv[i]! - rm);
+      den += (gv[i]! - gm) ** 2;
+    }
+    const slope = den === 0 ? 0 : num / den;
+    return (r: Priced) => fit.intercept + fit.slope * r.ltvl + slope * ((bySlug.get(r.p.slug) ?? 0) - gm);
+  };
+
+  const flatErr = heldOut(flatForm);
+  const curveErr = heldOut(curveForm);
+  const growthErr = heldOut(growthForm);
+  const placeboErr = heldOut(placeboForm);
+
+  const verdictOf = (withErr: number, withoutErr: number, floor: number): Ablation['verdict'] => {
+    const gain = withoutErr - withErr;
+    if (gain > floor) return 'kept';
+    if (gain < -floor) return 'rejected';
+    return 'not kept';
+  };
+
+  return [
+    {
+      term: 'flat multiple',
+      rmse_with: round4(flatErr),
+      rmse_without: round4(flatErr),
+      verdict: 'kept',
+      note: 'the baseline every other row is added to',
+    },
+    {
+      term: 'size curve',
+      rmse_with: round4(curveErr),
+      rmse_without: round4(flatErr),
+      verdict: verdictOf(curveErr, flatErr, 0.01),
+      note: `${curveErr < flatErr ? 'lowers' : 'raises'} the held-out error by ${Math.abs(flatErr - curveErr).toFixed(3)} dex`,
+    },
+    {
+      term: '7-day growth',
+      rmse_with: round4(growthErr),
+      rmse_without: round4(curveErr),
+      verdict: verdictOf(growthErr, curveErr, 0.005),
+      note: `moves it by ${growthErr - curveErr >= 0 ? '+' : ''}${(growthErr - curveErr).toFixed(3)} dex on top of the curve`,
+    },
+    {
+      term: 'placebo: another protocol’s growth',
+      rmse_with: round4(placeboErr),
+      rmse_without: round4(curveErr),
+      verdict: verdictOf(placeboErr, curveErr, 0.005) === 'kept' ? 'rejected' : 'not kept',
+      note: `moves it by ${placeboErr - curveErr >= 0 ? '+' : ''}${(placeboErr - curveErr).toFixed(3)} dex: the control, which should do nothing`,
+    },
+  ];
 }
 
 /** The protocols the board ranks: every watchlist slug, then the early radar, ranked by implied value. */
