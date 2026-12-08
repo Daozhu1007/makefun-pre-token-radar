@@ -15,9 +15,13 @@ which is a smaller set than "every protocol recording no token":
       bridges, canonical and cross-chain bridges, liquid staking,
       liquid restaking, restaked BTC, CEX, and any name carrying
       "wrapped", "staked" or "staking" or an exchange's prefix
-    = the candidate universe                                      198
+    = the candidate universe                                      197
 
-Those 198 are the radar's subject, and the board ranks the ones it can price. The 24 protocols that already trade are kept in their own table and never mixed into the ranking,
+Those 197 are the radar's subject, and the board ranks every one of them: 202 rows in all, the 40 on the
+watchlist and 162 more. An earlier version of this entry took only the candidates BELOW the watchlist's $50M
+floor, which silently skipped 19 protocols above the floor but off the watchlist — Sentora Curator at $2.76B
+among them. The radar exists to find a launch before it is obvious, so the largest pre-token protocols are
+exactly the ones it must not lose. The 24 protocols that already trade are kept in their own table and never mixed into the ranking,
 because their market cap is a fact and every ranked value is an estimate. The page shows, for every row, the
 inputs, the arithmetic and a farm plan; nothing on it is a number without a computation behind it.
 

@@ -1168,10 +1168,12 @@ export function buildBoard(snapshot: Snapshot, fitted?: Fitted): BoardRow[] {
     const p = index.get(slug);
     if (p !== undefined) chosen.set(slug, p);
   }
-  // The early radar: pre-token protocols below the floor, by TVL, capped. The whole set is then ranked by
-  // implied value, so an early row can outrank a watchlist row on the model's own figures.
+  // Every rankable protocol the board has room for, by TVL: the whole candidate universe, not only the ones
+  // below the floor. Taking only `tvl < floor` here skipped 19 protocols that are above the floor yet not on
+  // the watchlist — Sentora Curator at $2.76B among them — which left the radar blind to the largest
+  // pre-token protocols it exists to find.
   const early = snapshot.protocols
-    .filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd)
+    .filter((p) => !chosen.has(p.slug) && isRankable(p))
     .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
     .slice(0, EARLY_ROWS);
   for (const p of early) chosen.set(p.slug, p);
